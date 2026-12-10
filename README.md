@@ -23,7 +23,7 @@
 
 ## 一条命令安装
 
-要求：macOS、Node.js 22.19+、Pi、Git、Homebrew。
+要求：macOS、Linux 或 Windows，Node.js 22.19+、Pi、Git。macOS 使用 Homebrew；Linux 使用系统包管理器；Windows 可选 winget。
 
 ```bash
 npx --yes --package=pi-qq-link@latest pi-qq-link
@@ -31,14 +31,18 @@ npx --yes --package=pi-qq-link@latest pi-qq-link
 
 安装器会：
 
-1. 检查并安装 Homebrew 依赖：FFmpeg、Whisper、Tesseract、OpenCORE AMR。
-2. 创建 `~/.pi/agent/qq/venv` 并安装 `pilk`、`edge-tts`。
+1. 按平台检查并安装媒体依赖。
+2. 创建 `~/.pi/agent/qq/venv` 并安装 `pilk`、`edge-tts`；Linux/Windows 额外安装 `openai-whisper`。
 3. 下载中文 OCR 语言包并预下载 Whisper `small` 模型。
 4. 安装 Pi 包 `pi-qq-link`。
 5. 交互式填写 AppID、AppSecret 和授权 OpenID。
 6. 写入 `~/.pi/agent/qq/config.json`，权限 `0600`。
-7. 创建 `~/.pi/agent/qq/bin/qqctl`。
-8. 安装 macOS LaunchAgent 并启动 QQ 后台。
+7. 创建 `~/.pi/agent/qq/bin/qqctl`（Windows 为 `qqctl.cmd`）。
+8. 按平台安装后台：macOS LaunchAgent、Linux systemd 用户服务、Windows 登录启动项。
+
+Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 sudo。Windows 使用 winget 安装 FFmpeg 和 Tesseract；未安装 winget 时可先使用文本聊天，再手动补齐媒体依赖。Whisper 在 Linux/Windows 安装到项目 Python venv。
+
+如果系统没有可用的用户级服务管理器，可设置 `PI_QQ_SKIP_AUTOSTART=1`，仅启动当前后台进程。
 
 已有配置默认保留，不会覆盖。非交互环境可使用 `--yes` 和环境变量。
 
@@ -47,13 +51,13 @@ npx --yes --package=pi-qq-link@latest pi-qq-link
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.0.0
+pi install npm:pi-qq-link@1.2.0
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.0.0
+pi install git:github.com/JammingLee/pi-qq-link@v1.2.0
 ```
 
 从源码开发：
@@ -82,6 +86,26 @@ node scripts/install.mjs setup
 6. 把授权用户和群 OpenID 写入白名单。
 
 未授权消息不会交给模型；本地 Pi 会显示 OpenID 和授权命令。
+
+## 平台后台
+
+| 平台 | 后台方式 | 安装位置 |
+| --- | --- | --- |
+| macOS | LaunchAgent | `~/Library/LaunchAgents/ai.pi.qq.plist` |
+| Linux | systemd 用户服务 | `~/.config/systemd/user/pi-qq-link.service` |
+| Windows | 用户登录启动项 + 独立 Supervisor | `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\pi-qq-link.cmd` |
+
+Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `loginctl enable-linger "$USER"`。Windows 方案不需要管理员权限，但只在用户登录后运行，不注册为系统服务。
+
+```bash
+# macOS / Linux
+~/.pi/agent/qq/bin/qqctl status
+~/.pi/agent/qq/bin/qqctl restart
+
+# Windows PowerShell
+& "$env:USERPROFILE\.pi\agent\qq\bin\qqctl.cmd" status
+& "$env:USERPROFILE\.pi\agent\qq\bin\qqctl.cmd" restart
+```
 
 ## 配置
 
@@ -201,7 +225,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.0.0
+pi install npm:pi-qq-link@1.2.0
 ```
 
 ## 卸载
@@ -226,8 +250,9 @@ rm -rf ~/.pi/agent/qq
 - FFmpeg / FFprobe
 - OpenAI Whisper `small`
 - Tesseract + `chi_sim`
-- OpenCORE AMR
-- Python venv：`pilk`、`edge-tts`
+- Poppler（`pdftotext` / `pdftoppm`）
+- OpenCORE AMR（macOS Homebrew）
+- Python venv：`pilk`、`edge-tts`，Linux/Windows 额外安装 `openai-whisper`
 
 基础 QQ 文本连接不依赖这些工具；缺少媒体依赖时对应功能会降级或给出明确错误。
 
@@ -264,8 +289,10 @@ npm run test:e2e -- --ci
 ├── tessdata/
 ├── files/
 ├── logs/
-└── bin/qqctl
+└── bin/qqctl              # Windows: qqctl.cmd
 ```
+
+Linux 服务日志位于 `~/.pi/agent/qq/logs/systemd.log` 和 `systemd.error.log`；也可运行 `journalctl --user -u pi-qq-link -n 100`。
 
 Pi 会话保存在 `~/.pi/agent/sessions/`。
 

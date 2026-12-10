@@ -1,5 +1,27 @@
 # 排障
 
+## QQ 已连接，但第一条消息后后台退出
+
+这是飞书与 QQ 并存时的典型环境变量冲突：
+
+1. QQ 后台继承了飞书守护进程的 `PI_FEISHU_DAEMON=1`。
+2. 飞书插件把 QQ 拉起的 Pi RPC 进程误判为重复实例。
+3. Pi RPC 主动退出，Supervisor 随后不断重启。
+
+`1.2.0` 已在 Supervisor 和 Pi RPC 两个启动边界清除该变量。升级后执行：
+
+```bash
+~/.pi/agent/qq/bin/qqctl restart
+```
+
+Windows：
+
+```powershell
+& "$env:USERPROFILE\.pi\agent\qq\bin\qqctl.cmd" restart
+```
+
+如果仍复发，检查是否有旧版安装副本启动，并确认 `qqctl` 指向 `pi-qq-link@1.2.0` 或更高版本。
+
 ## QQ 不回复
 
 1. 运行 `~/.pi/agent/qq/bin/qqctl doctor`。
@@ -7,6 +29,27 @@
 3. 检查 QQ 开放平台群/C2C 权限和事件订阅。
 4. 检查 `gateway.json` 的 `lastError`。
 5. 确认消息在 60 分钟被动回复窗口内。
+
+## Linux 后台
+
+```bash
+systemctl --user status pi-qq-link
+journalctl --user -u pi-qq-link -n 100
+~/.pi/agent/qq/bin/qqctl doctor
+```
+
+常见情况：
+
+- `systemctl --user` 不可用：请在正常登录会话运行，或设置 `PI_QQ_SKIP_AUTOSTART=1` 后使用 `qqctl start`。
+- 无人值守服务器退出登录后停止：执行 `loginctl enable-linger "$USER"`。
+- 单元修改后未生效：`systemctl --user daemon-reload`，再执行 `qqctl restart`。
+
+## Windows 后台
+
+- 登录启动项只在此用户登录后运行，不是 Windows 系统服务。
+- 停止时使用 `taskkill /PID <supervisorPid> /T /F` 结束完整进程树。
+- 刚安装 FFmpeg/Tesseract 后，请重新打开终端，让 PATH 生效。
+- 检查启动项：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\pi-qq-link.cmd`。
 
 ## 按钮点击无效
 
@@ -17,7 +60,7 @@
 ## 语音/视频/OCR 不可用
 
 - 运行 `PI_QQ_COMMAND=setup npx --yes --package=pi-qq-link@latest pi-qq-link`。
-- 检查 `~/.pi/agent/qq/venv/bin/python`。
+- 检查 venv：macOS/Linux 为 `~/.pi/agent/qq/venv/bin/python`，Windows 为 `venv\Scripts\python.exe`。
 - 检查 `~/.pi/agent/qq/tessdata/chi_sim.traineddata`。
 - 检查 `~/.cache/whisper/small.pt`。
 - 查看 `events.jsonl` 的 `attachment.failed`。
@@ -45,4 +88,4 @@
 
 ## 获取帮助
 
-提交 Issue 时请包含 macOS、Node、Pi、`pi-qq-link` 版本、QQ 客户端平台和脱敏日志。不要包含 AppSecret、Token、OpenID 或私聊内容。
+提交 Issue 时请包含操作系统、Node、Pi、`pi-qq-link` 版本、QQ 客户端平台和脱敏日志。不要包含 AppSecret、Token、OpenID 或私聊内容。

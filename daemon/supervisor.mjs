@@ -29,12 +29,20 @@ function startChild() {
   attempts++;
   childStartedAt = Date.now();
   log(`starting Pi QQ daemon (attempt ${attempts})`);
-  child = spawn(piBin, [
+  const args = [
     "--mode", "rpc", "--no-extensions", "--no-prompt-templates", "--no-themes",
     "--no-context-files", "--no-builtin-tools", "-e", entry,
-  ], {
+  ];
+  const env = { ...process.env, PI_QQ_DAEMON: "1", PI_QQ_SUPERVISOR_PID: String(process.pid), PATH: process.env.PATH || "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
+  // Do not pass another bridge's singleton marker into the Pi RPC process.
+  delete env.PI_FEISHU_DAEMON;
+  const windowsShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(piBin);
+  const command = windowsShell ? [piBin, ...args].map((value) => `"${value.replaceAll('"', '\\"')}"`).join(" ") : piBin;
+  child = spawn(command, windowsShell ? [] : args, {
     cwd: process.env.HOME || project,
-    env: { ...process.env, PI_QQ_DAEMON: "1", PI_QQ_SUPERVISOR_PID: String(process.pid), PATH: process.env.PATH || "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" },
+    env,
+    shell: windowsShell,
+    windowsHide: true,
     stdio: ["pipe", daemonFd, daemonFd],
   });
   child.stdin.resume();

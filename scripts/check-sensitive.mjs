@@ -1,11 +1,12 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ignored = new Set(["node_modules", ".git", "venv", "tessdata", "models", "files", "backup", "logs"]);
 const forbiddenNames = new Set(["config.json", "state.json", "runtime.json", "gateway.json", "reminders.json", "uploads.json", ".env"]);
-const localConfig = join(process.env.HOME || "", ".pi", "agent", "qq", "config.json");
+const localConfig = join(homedir(), ".pi", "agent", "qq", "config.json");
 const privateValues = new Set();
 
 try {
@@ -28,7 +29,7 @@ function walk(directory) {
 const failures = [];
 for (const file of walk(root)) {
   const name = relative(root, file);
-  if (forbiddenNames.has(file.split("/").pop())) failures.push(`${name}: forbidden runtime file`);
+  if (forbiddenNames.has(relative(root, file).split(/[\\/]/).pop())) failures.push(`${name}: forbidden runtime file`);
   if (file.endsWith(".tgz")) failures.push(`${name}: packed archive`);
   let text;
   try { text = readFileSync(file, "utf8"); } catch { continue; }

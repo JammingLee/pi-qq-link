@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { CONFIG_DIR } from "./config.ts";
 import type { QqAttachment } from "./security.ts";
 import { logEvent } from "./logger.ts";
-import { ffmpegBin, ffprobeBin, pdftoppmBin, pythonBin, tesseractBin, tessdataDir, whisperBin } from "./dependencies.ts";
+import { ffmpegBin, ffprobeBin, pdftotextBin, pdftoppmBin, pythonBin, tesseractBin, tessdataDir, whisperBin } from "./dependencies.ts";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 export const MAX_ATTACHMENT_TEXT = 50_000;
@@ -206,12 +206,12 @@ async function extractAttachmentTextFromData(attachment: QqAttachment, data: Buf
     try {
       writeFileSync(file, data, { mode: 0o600 });
       if (pdfSignature || ext === "pdf" || effectiveType.includes("pdf")) {
-        text = await run("pdftotext", ["-enc", "UTF-8", file, "-"]);
+        text = await run(pdftotextBin(), ["-enc", "UTF-8", file, "-"]);
         if (!text.trim()) text = await ocrPdf(file, dir);
         parser = text ? "pdf" : "unsupported";
       }
-      else if (OFFICE_EXT.has(ext)) { text = await run("python3", ["-c", OFFICE_SCRIPT, file, ext]); parser = ext; }
-      else if (ext === "doc" || ext === "rtf" || effectiveType.includes("word") || effectiveType.includes("rtf")) { text = await run("textutil", ["-convert", "txt", "-stdout", file]); parser = ext || "word"; }
+      else if (OFFICE_EXT.has(ext)) { text = await run(pythonBin(), ["-c", OFFICE_SCRIPT, file, ext]); parser = ext; }
+      else if (process.platform === "darwin" && (ext === "doc" || ext === "rtf" || effectiveType.includes("word") || effectiveType.includes("rtf"))) { text = await run("textutil", ["-convert", "txt", "-stdout", file]); parser = ext || "word"; }
       else return { text: "", parser: "unsupported", truncated: false };
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }

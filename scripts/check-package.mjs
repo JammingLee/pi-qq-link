@@ -3,7 +3,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const result = spawnSync("npm", ["pack", "--dry-run", "--json"], { cwd: root, encoding: "utf8" });
+const packArgs = ["pack", "--dry-run", "--json"];
+const result = process.env.npm_execpath
+  ? spawnSync(process.execPath, [process.env.npm_execpath, ...packArgs], { cwd: root, encoding: "utf8", windowsHide: true })
+  : process.platform === "win32"
+    ? spawnSync(["npm.cmd", ...packArgs].map((value) => `"${value}"`).join(" "), { cwd: root, encoding: "utf8", shell: true, windowsHide: true })
+    : spawnSync("npm", packArgs, { cwd: root, encoding: "utf8" });
 if (result.status !== 0) {
   console.error(result.stderr || result.stdout);
   process.exit(result.status || 1);

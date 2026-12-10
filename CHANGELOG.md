@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-10
+
+### Added
+
+- Linux user-level systemd service installation, autostart, status, restart and removal.
+- Windows login-startup integration and detached background supervision without administrator privileges.
+- Cross-platform dependency paths for Python venv, FFmpeg, Whisper, Tesseract and Poppler.
+- Platform-aware `qqctl doctor` output and Windows `qqctl.cmd` wrapper.
+- CI coverage on macOS, Linux and Windows.
+
+### Fixed
+
+- Strip the inherited `PI_FEISHU_DAEMON` singleton marker before launching the Supervisor and Pi RPC process, preventing Feishu from terminating QQ after the first message.
+- Accept Windows absolute paths when changing the QQ workspace.
+- Use platform-specific Python and PDF executables for attachment processing.
+- Start and stop the bridge through the active systemd service instead of fighting its restart policy.
+
 ## [1.1.0] - 2026-12-10
 
 ### Added
@@ -87,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.0
 [1.1.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.1.0
 [1.0.6]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.6
 [1.0.5]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.5

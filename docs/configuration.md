@@ -37,7 +37,7 @@
 
 - `sandbox`：是否使用 QQ 沙箱环境。
 - `autoStart`：是否安装登录自启动。
-- `workspace`：Pi 工作区绝对路径。
+- `workspace`：Pi 工作区绝对路径。macOS/Linux 使用 `/...`，Windows 使用 `C:\...`。
 - `promptTimeoutSec`：单次生成超时。
 - `progressNotifySec`：长任务文字进度提醒间隔。
 - `maxQueuedMessages`：每会话排队上限。

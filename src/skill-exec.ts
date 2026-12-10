@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import { pythonBin } from "./dependencies.ts";
 
 type Skill = { name: string; filePath: string; baseDir: string };
 const BLOCKED_PROGRAMS = new Set(["rm", "sudo", "dd", "mkfs", "shutdown", "reboot", "osascript", "security", "diskutil", "csrutil"]);
-const INTERPRETERS: Record<string, string> = { ".py": "python3", ".js": "node", ".mjs": "node", ".sh": "/bin/bash", ".ts": "node" };
+const INTERPRETERS: Record<string, string> = { ".py": pythonBin(), ".js": "node", ".mjs": "node", ".sh": "/bin/bash", ".ts": "node" };
 
 function inside(base: string, target: string) {
   const rel = relative(base, target);
@@ -20,7 +21,8 @@ export function validateSkillProgram(skill: Skill, program: string, args: string
     const script = resolve(skill.baseDir, args[scriptIndex]);
     if (!inside(skill.baseDir, script) || !existsSync(script) || !statSync(script).isFile()) throw new Error("技能脚本不在技能目录内");
     const interpreter = INTERPRETERS[script.slice(script.lastIndexOf(".")).toLowerCase()];
-    if (!interpreter || (program !== interpreter && program !== resolve(interpreter))) throw new Error("解释器与技能脚本类型不匹配");
+    const interpreterMatches = program === interpreter || program === resolve(interpreter) || (script.toLowerCase().endsWith(".py") && program === "python3");
+    if (!interpreter || !interpreterMatches) throw new Error("解释器与技能脚本类型不匹配");
     const argv = [...args]; argv[scriptIndex] = script;
     if (interpreter === "node" && script.endsWith(".ts")) argv.unshift("--experimental-strip-types");
     return { command: interpreter, argv };

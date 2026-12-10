@@ -23,6 +23,7 @@ const { createQQMentionToolExtension } = await import("../src/mention-tool.ts");
 const { ReminderScheduler, parseReminderTime } = await import("../src/scheduler.ts");
 const { QQFormManager } = await import("../src/forms.ts");
 const { rateLimitPolicy } = await import("../src/rate-limit.ts");
+const { pythonBin } = await import("../src/dependencies.ts");
 
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
@@ -95,7 +96,7 @@ test("quoted attachments are downloaded, extracted and safely bounded", async ()
   const output = await describeAttachments([{ url: "https://example.com/readme.md", filename: "readme.md", contentType: "text/markdown", size: 12 }], async () => ({ data: Buffer.from("# 标题\n真实内容"), contentType: "text/markdown" }));
   assert.match(output, /readme.md/); assert.match(output, /真实内容/);
   const office = join(testRoot, "sample.docx");
-  execFileSync("python3", ["-c", "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('word/document.xml','<w:document xmlns:w=\"urn:w\"><w:p><w:r><w:t>Office 附件内容</w:t></w:r></w:p></w:document>'); z.close()", office]);
+  execFileSync(pythonBin(), ["-c", "import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('word/document.xml','<w:document xmlns:w=\"urn:w\"><w:p><w:r><w:t>Office 附件内容</w:t></w:r></w:p></w:document>'); z.close()", office]);
   const docx = await describeAttachments([{ url: "https://example.com/sample.docx", filename: "sample.docx", contentType: "file", size: 100 }], async () => ({ data: readFileSync(office), contentType: "text/plain" }));
   assert.match(docx, /Office 附件内容/);
 });
@@ -117,7 +118,7 @@ test("shared skills execute through a scoped non-shell tool", async () => {
     writeFileSync(filePath, "---\nname: demo-skill\ndescription: demo\n---\nUse python3 run.py and playwright-cli.\n");
     writeFileSync(script, "print('skill-ok')\n");
     const skill = { name: "demo-skill", filePath, baseDir: dir };
-    assert.equal(validateSkillProgram(skill, "python3", ["run.py"]).command, "python3");
+    assert.equal(validateSkillProgram(skill, "python3", ["run.py"]).command, pythonBin());
     assert.equal(validateSkillProgram(skill, "playwright-cli", []).command, "playwright-cli");
     assert.throws(() => validateSkillProgram(skill, "rm", []), /禁止/);
     assert.throws(() => validateSkillProgram(skill, "python3", ["/tmp/outside.py"]), /不在技能目录/);
@@ -182,7 +183,7 @@ test("queue stats exclude the active task and enforce the per-session cap", asyn
 
 test("config persists with private permissions", () => {
   saveConfig(config); assert.equal(loadConfig()?.appId, "test");
-  assert.equal(statSync(CONFIG_PATH).mode & 0o777, 0o600);
+  if (process.platform !== "win32") assert.equal(statSync(CONFIG_PATH).mode & 0o777, 0o600);
 });
 
 test("command buttons are single-use and bound to the originating session", () => {

@@ -10,26 +10,40 @@ permissions:
   id-token: write
 
 jobs:
-  release:
-    runs-on: macos-latest
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22.19.0
           cache: npm
-          registry-url: https://registry.npmjs.org
       - run: npm ci --ignore-scripts
-      - name: Verify tag matches package version
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          VERSION="$(node -p "require('./package.json').version")"
-          test "$TAG" = "$VERSION"
       - run: npm run check
       - run: npm test
       - run: npm run test:e2e -- --ci
       - run: node scripts/check-sensitive.mjs
       - run: node scripts/check-package.mjs
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          registry-url: https://registry.npmjs.org
+          cache: npm
+      - name: Verify tag matches package version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION="$(node -p "require('./package.json').version")"
+          test "$TAG" = "$VERSION"
       - name: Publish npm package
         if: vars.PUBLISH_NPM == 'true'
         run: npm publish --provenance --access public

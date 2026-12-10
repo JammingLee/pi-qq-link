@@ -1,12 +1,14 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, statSync } from "node:fs";
-import { loadConfig, saveConfig, readRuntimeState, writeRuntimeState, READ_ONLY_TOOLS, type BridgeConfig } from "./config.ts";
+import { loadConfig, saveConfig, readRuntimeState, writeRuntimeState, READ_ONLY_TOOLS, CONFIG_DIR, type BridgeConfig } from "./config.ts";
 import { QqClient } from "./qq-client.ts";
 import { ConversationManager, chunkReply, chunkMarkdownReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
 import type { QqInbound } from "./security.ts";
 import { sessionKey } from "./security.ts";
 import { CommandButtons } from "./interactions.ts";
-import { daemonStatus, launchAgentLoaded, requestRestart, restartDaemon, setAutostart, startDaemon, stopDaemon } from "./control.ts";
+import { isAbsolute } from "node:path";
+import { daemonStatus, requestRestart, restartDaemon, setAutostart, startDaemon, stopDaemon } from "./control.ts";
+import { serviceInfo } from "./service.ts";
 import { freshGateway, readGateway } from "./gateway.ts";
 import { qqRuntime } from "./runtime.ts";
 import { logEvent, readRecentEvents } from "./logger.ts";
@@ -237,7 +239,7 @@ export function formatHelp(config: BridgeConfig) {
 export function formatStatus(config: BridgeConfig) {
   const status = daemonStatusSync();
   const lines = [
-    `**QQ 后台**：${status.state}｜LaunchAgent：${status.launchAgent ? "已加载" : "未加载"}`,
+    `**QQ 后台**：${status.state}｜${serviceLabel(status.service.backend)}：${status.service.installed ? "已安装" : "未安装"}`,
     `**AppID**：${config.appId}｜环境：${config.sandbox ? "沙箱" : "正式"}`,
     `**授权**：用户 ${config.allowedUserOpenids.length}｜群 ${config.allowedGroupOpenids.length}`,
     `**工具**：\n• 文件：read、grep、find、ls\n• 执行：bash、edit、write\n• 联网：web_search、source_check、fetch_content、get_search_content、web_enable\n• 其他：todo、Plannotator、ask_user_question、skill_exec、qq_send_file、qq_send_media、qq_speak、qq_remind`,
@@ -277,7 +279,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
       if (parsed.some((item) => !permitted.has(item))) return "QQ 远程配置只允许已授权工具；当前开放读、写、Bash、联网、Todo、Plannotator 和提问工具。";
     }
   } else if (key === "workspace") {
-    if (!value.startsWith("/")) return "工作区必须使用绝对路径。";
+    if (!isAbsolute(value)) return "工作区必须使用绝对路径。";
     if (!existsSync(value) || !statSync(value).isDirectory()) return "工作区目录不存在或不是文件夹。";
   } else if (key === "replyFormat") {
     if (value !== "markdown" && value !== "text") return "replyFormat 只能是 markdown 或 text。";
@@ -338,13 +340,15 @@ export function formatLogs(lines = "10") {
 export function daemonStatusSync() {
   try {
         const current = freshGateway() || readGateway();
+        const service = serviceInfo();
         return {
           state: current ? (current.owner.status === "connected" ? "connected" : "starting") : "stopped",
-          launchAgent: launchAgentLoaded(),
+          launchAgent: service.installed,
+          service,
           gateway: current || readGateway(),
         };
   } catch {
-        return { state: "stopped", launchAgent: false, gateway: null };
+        return { state: "stopped", launchAgent: false, service: serviceInfo(), gateway: null };
   }
 }
 
@@ -660,7 +664,7 @@ export default function qqBridge(pi: ExtensionAPI) {
       const status = await daemonStatus();
       const config = reload();
       if (!config) return "QQ: 未配置";
-      return [`QQ 后台: ${status.state}｜LaunchAgent: ${status.launchAgent ? "已加载" : "未加载"}`,
+      return [`QQ 后台: ${status.state}｜${serviceLabel(status.service.backend)}: ${status.service.installed ? "已安装" : "未安装"}`,
         `AppID: ${config.appId}｜环境: ${config.sandbox ? "沙箱" : "正式"}`,
         `授权用户: ${config.allowedUserOpenids.length}｜授权群: ${config.allowedGroupOpenids.length}`,
         `工具: ${config.allowedTools.join(", ") || "无"}`, `工作区: ${config.workspace}`,
@@ -671,13 +675,13 @@ export default function qqBridge(pi: ExtensionAPI) {
       if (daemon) { stop(ctx); return "QQ 已停止"; }
       return formatStop(await stopDaemon());
     }
-    if (action === "restart") return daemon ? "后台模式请使用 launchctl 重启服务" : formatStart(await restartDaemon());
-    if (action === "install") { await setAutostart(true); const config = requireConfig(ctx); config.autoStart = true; saveConfig(config); return "已安装并加载 LaunchAgent"; }
-    if (action === "uninstall") { await stopDaemon(); await setAutostart(false); const config = requireConfig(ctx); config.autoStart = false; saveConfig(config); return "已停止并卸载 LaunchAgent"; }
-    if (action === "logs") return `日志目录：${process.env.PI_QQ_CONFIG_DIR || `${process.env.HOME}/.pi/agent/qq`}/logs`;
+    if (action === "restart") return daemon ? "后台模式请使用 qqctl restart 或系统服务管理器重启" : formatStart(await restartDaemon());
+    if (action === "install") { await setAutostart(true); const config = requireConfig(ctx); config.autoStart = true; saveConfig(config); return `已安装并启动 ${serviceLabel(serviceInfo().backend)}`; }
+    if (action === "uninstall") { await setAutostart(false); await stopDaemon(); const config = requireConfig(ctx); config.autoStart = false; saveConfig(config); return `已停止并卸载 ${serviceLabel(serviceInfo().backend)}`; }
+    if (action === "logs") return `日志目录：${CONFIG_DIR}/logs`;
     if (action === "doctor") {
       const status = await daemonStatus();
-      return [`后台进程: ${status.state}`, `LaunchAgent: ${status.launchAgent ? "正常" : "未加载"}`,
+      return [`后台进程: ${status.state}`, `${serviceLabel(status.service.backend)}: ${status.service.installed ? "已安装" : "未安装"}`,
         `心跳: ${status.gateway?.owner.heartbeatAt || "无"}`, `QQ: ${status.gateway?.qq.ready ? "已连接" : "未连接"}`,
         `最近错误: ${status.gateway?.qq.lastError || "无"}`].join("\n");
     }
@@ -712,3 +716,7 @@ function formatStart(result: { status: string; gateway?: { owner: { pid: number;
   return result.status === "already-running" ? "QQ 后台已在运行" : `QQ 后台已启动（Pi PID ${result.gateway?.owner.pid}，Supervisor PID ${result.gateway?.owner.supervisorPid}）`;
 }
 function formatStop(result: { status: string }) { return result.status === "not-running" ? "QQ 后台未运行" : "QQ 后台已停止"; }
+
+function serviceLabel(backend: string): string {
+  return backend === "systemd" ? "systemd 用户服务" : backend === "windows-startup" ? "Windows 登录启动" : "LaunchAgent";
+}

@@ -6,7 +6,7 @@
   "allowedUserOpenids": [],
   "allowedGroupOpenids": [],
   "allowedTools": ["read", "grep", "find", "ls"],
-  "workspace": "~/pi-qq-workspace",
+  "workspace": "/absolute/path/to/pi-qq-workspace",
   "promptTimeoutSec": 300,
   "progressNotifySec": 30,
   "maxQueuedMessages": 5,

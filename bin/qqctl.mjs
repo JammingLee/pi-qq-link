@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { daemonStatus, installLaunchAgent, restartDaemon, setAutostart, startDaemon, stopDaemon, uninstallLaunchAgent } from "../dist/control.js";
+import { daemonStatus, restartDaemon, setAutostart, startDaemon, stopDaemon } from "../dist/control.js";
 import { CONFIG_DIR } from "../dist/config.js";
 import { dependencyReport } from "../dist/dependencies.js";
 
@@ -18,8 +18,8 @@ try {
       child.on("exit", (code) => { process.exitCode = code || 0; });
       break;
     }
-    case "install": await setAutostart(true); console.log("LaunchAgent installed"); break;
-    case "uninstall": await stopDaemon(); await uninstallLaunchAgent(); console.log("LaunchAgent uninstalled"); break;
+    case "install": { const service = await setAutostart(true); console.log(`${service?.backend || "service"} installed`); break; }
+    case "uninstall": { await setAutostart(false); await stopDaemon(); console.log("service uninstalled"); break; }
     case "doctor": console.log(JSON.stringify({ daemon: await daemonStatus(), dependencies: dependencyReport() }, null, 2)); break;
     case "logs": console.log(`${CONFIG_DIR}/logs`); break;
     default: console.log("Usage: qqctl start|stop|restart|status|install|uninstall|setup|version|logs|doctor");
