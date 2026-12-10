@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-12-10
+
+### Fixed
+
+- Persist button nonces across bridge restarts so valid button clicks are not lost.
+- Bind button permissions to the originating QQ user and tolerate interaction envelopes without a duplicate payload ID.
+- Acknowledge every interaction immediately without waiting behind the general API rate limiter.
+- Use `event_id` for interaction replies even when the inbound object also carries a message ID.
+- Let form questions be answered by option text or number when button callbacks do not arrive.
+- Log received and ignored interaction events for faster diagnosis of client-side callback failures.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added
@@ -104,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.1
 [1.2.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.0
 [1.1.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.1.0
 [1.0.6]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.6

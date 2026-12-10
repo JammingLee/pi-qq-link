@@ -35,7 +35,7 @@ export class QQFormManager {
       this.pending.set(id, { key, question, options: cleanOptions, multiple, selected: new Set(), resolve, timer, client, seq, onSent, validation });
       const rows = cleanOptions.map((option, index) => [buttons.issue(key, "answer", `${id}:${index}`, option.slice(0, 10))]);
       if (multiple) rows.push([buttons.issue(key, "answer", `${id}:done`, "完成")]);
-      void client.reply(msg, `**${question}**${cleanOptions.length ? "" : "\n请直接回复文字答案。"}`, seq, cleanOptions.length ? buttons.keyboard(rows) : undefined, true).then(() => onSent?.()).catch((error) => {
+      void client.reply(msg, `**${question}**${cleanOptions.length ? `\n如果按钮无响应，请直接回复选项文字或编号${multiple ? "（多选项用逗号分隔）" : ""}。` : "\n请直接回复文字答案。"}`, seq, cleanOptions.length ? buttons.keyboard(rows) : undefined, true).then(() => onSent?.()).catch((error) => {
         clearTimeout(timer); this.pending.delete(id); resolve([]); console.error("[qq] form send failed", error);
       });
     });
@@ -63,14 +63,32 @@ export class QQFormManager {
   async answerText(msg: QqInbound): Promise<boolean> {
     const key = sessionKey(msg);
     for (const [id, form] of this.pending) {
-      if (form.key !== key || form.options.length) continue;
+      if (form.key !== key) continue;
       const answer = msg.content.trim();
-      const valid = !form.validation || form.validation.type === "nonempty" ? Boolean(answer) : form.validation.type === "number" ? /^-?\d+(\.\d+)?$/.test(answer) : form.validation.type === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answer) : form.validation.pattern ? new RegExp(form.validation.pattern).test(answer) : true;
-      if (!valid) {
-        await form.client.reply(msg, "格式不正确，请重新回答。", form.seq, undefined, true).then(() => { form.onSent?.(); form.seq++; }).catch(() => {});
-        return true;
+      let answers: string[];
+      if (form.options.length) {
+        const exact = form.options.findIndex((option) => option.toLowerCase() === answer.toLowerCase());
+        const tokens = exact >= 0 ? [answer] : form.multiple ? answer.split(/[，,、;；\s]+/).filter(Boolean) : [answer];
+        const selected: number[] = [];
+        for (const token of tokens) {
+          let index = form.options.findIndex((option) => option.toLowerCase() === token.toLowerCase());
+          if (index < 0 && /^\d+$/.test(token)) index = Number(token) - 1;
+          if (index < 0 || index >= form.options.length) {
+            await form.client.reply(msg, `请回复选项文字或编号${form.multiple ? "，多选项用逗号分隔" : ""}。`, form.seq, undefined, true).then(() => { form.onSent?.(); form.seq++; }).catch(() => {});
+            return true;
+          }
+          selected.push(index);
+        }
+        answers = [...new Set(selected)].sort((a, b) => a - b).map((index) => form.options[index]);
+      } else {
+        const valid = !form.validation || form.validation.type === "nonempty" ? Boolean(answer) : form.validation.type === "number" ? /^-?\d+(\.\d+)?$/.test(answer) : form.validation.type === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answer) : form.validation.pattern ? new RegExp(form.validation.pattern).test(answer) : true;
+        if (!valid) {
+          await form.client.reply(msg, "格式不正确，请重新回答。", form.seq, undefined, true).then(() => { form.onSent?.(); form.seq++; }).catch(() => {});
+          return true;
+        }
+        answers = [answer];
       }
-      clearTimeout(form.timer); this.pending.delete(id); form.resolve([answer]); logEvent("form.answered", { id, key, answers: [answer] }); return true;
+      clearTimeout(form.timer); this.pending.delete(id); form.resolve(answers); logEvent("form.answered", { id, key, answers, source: "text" }); return true;
     }
     return false;
   }

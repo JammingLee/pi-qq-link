@@ -36,6 +36,7 @@
 - 会话映射、去重、检查点：`~/.pi/agent/qq/state.json`
 - 定时任务：`~/.pi/agent/qq/reminders.json`
 - 网关锁：`~/.pi/agent/qq/gateway.json`
+- 按钮凭证缓存：`~/.pi/agent/qq/buttons.json`
 - 日志：`~/.pi/agent/qq/logs/`
 - Pi 会话：`~/.pi/agent/sessions/`
 

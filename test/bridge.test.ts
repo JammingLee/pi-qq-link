@@ -44,6 +44,8 @@ test("parses group and C2C messages and enforces both whitelists", () => {
   assert.notEqual(sessionKey(group), sessionKey(c2c));
   assert.equal(parseInbound("GROUP_AT_MESSAGE_CREATE", { id: "x", content: "bot", author: { bot: true } }, "e"), null);
   assert.equal(parseInbound("INTERACTION_CREATE", {}, "e"), null);
+  const envelopeInteraction = parseInteraction("INTERACTION_CREATE", { type: 11, scene: "c2c", user_openid: "u1", data: { resolved: { button_data: "qq:test" } } }, "envelope-1");
+  assert.equal(envelopeInteraction?.id, "envelope-1");
   const interaction = parseInteraction("INTERACTION_CREATE", { id: "i1", type: 11, scene: "group", group_openid: "g1", group_member_openid: "u1", data: { resolved: { button_data: "qq:test", button_id: "b1" } } }, "e");
   assert.equal(interaction?.authorOpenid, "u1");
   assert.equal(authorizeInteraction(interaction!, config), null);
@@ -186,16 +188,19 @@ test("config persists with private permissions", () => {
   if (process.platform !== "win32") assert.equal(statSync(CONFIG_PATH).mode & 0o777, 0o600);
 });
 
-test("command buttons are single-use and bound to the originating session", () => {
-  const buttons = new CommandButtons();
-  const button = buttons.issue("key-a", "model", "StepFun/step-5", "step-5");
+test("command buttons are single-use, session-bound and survive restarts", () => {
+  const statePath = join(testRoot, "buttons.json");
+  const buttons = new CommandButtons(statePath);
+  const button = buttons.issue("c2c:conversation:author", "model", "StepFun/step-5", "step-5");
   assert.equal(button.action.type, 1);
   assert.equal(button.action.click_limit, 1);
+  assert.deepEqual(button.action.permission.specify_user_ids, ["author"]);
   assert.equal(buttons.consume(button.action.data, "key-b"), null);
-  const consumed = buttons.consume(button.action.data, "key-a");
+  const restarted = new CommandButtons(statePath);
+  const consumed = restarted.consume(button.action.data, "c2c:conversation:author");
   assert.equal(consumed?.action, "model");
   assert.equal(consumed?.value, "StepFun/step-5");
-  assert.equal(buttons.consume(button.action.data, "key-a"), null);
+  assert.equal(restarted.consume(button.action.data, "c2c:conversation:author"), null);
   const quick = buttons.issue("key-a", "continue", "", "继续");
   assert.equal(buttons.consume(quick.action.data, "key-a")?.action, "continue");
 });
@@ -333,14 +338,19 @@ test("QQ forms wait for button answers and support text answers", async () => {
   const forms = new QQFormManager();
   const buttons = new CommandButtons();
   let keyboard: any;
-  const client = { reply: async (_msg: unknown, _text: unknown, _seq: unknown, value: any) => { keyboard = value; return; } } as unknown as InstanceType<typeof QqClient>;
+  let formText = "";
+  const client = { reply: async (_msg: unknown, text: unknown, _seq: unknown, value: any) => { formText = String(text); keyboard = value; return; } } as unknown as InstanceType<typeof QqClient>;
   const pending = forms.ask(c2c, client, buttons, "是否继续？", ["是", "否"], false);
   await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(formText, /按钮无响应.*选项文字或编号/);
   const button = keyboard.content.rows[0].buttons[0];
   const choice = buttons.consume(button.action.data, sessionKey(c2c));
   assert.equal(choice?.action, "answer");
   assert.deepEqual(forms.answer(sessionKey(c2c), choice!.value), ["是"]);
   assert.deepEqual(await pending, ["是"]);
+  const optionPending = forms.ask(c2c, client, buttons, "更新哪些服务？", ["MDC", "MovieP"], false);
+  assert.equal(await forms.answerText({ ...c2c, content: "MovieP" }), true);
+  assert.deepEqual(await optionPending, ["MovieP"]);
   const textPending = forms.ask(c2c, client, buttons, "请说明原因", [], false);
   assert.equal(await forms.answerText({ ...c2c, content: "因为需要更多信息" }), true);
   assert.deepEqual(await textPending, ["因为需要更多信息"]);
@@ -544,6 +554,9 @@ test("client sends active messages without a passive msg_id", async () => {
   assert.equal(sent.msg_id, undefined);
   assert.equal(sent.msg_seq, undefined);
   await client.reply({ ...c2c, messageId: "", interactionId: "interaction-1" }, "互动回复", 1, undefined, true);
+  assert.equal(sent.event_id, "interaction-1");
+  assert.equal(sent.msg_id, undefined);
+  await client.reply({ ...c2c, messageId: "interaction-1", interactionId: "interaction-1" }, "互动优先回复", 1, undefined, true);
   assert.equal(sent.event_id, "interaction-1");
   assert.equal(sent.msg_id, undefined);
 });

@@ -64,15 +64,17 @@ export type QqInteraction = {
 };
 
 export function parseInteraction(t: string, d: any, envelopeId: string): QqInteraction | null {
-  if (t !== "INTERACTION_CREATE" || ![11, 12, 13, 14, 15, 16, 18, 19].includes(Number(d?.type)) || !d?.id || (d.scene !== "group" && d.scene !== "c2c")) return null;
+  if (t !== "INTERACTION_CREATE" || ![11, 12, 13, 14, 15, 16, 18, 19].includes(Number(d?.type)) || (d.scene !== "group" && d.scene !== "c2c")) return null;
+  const id = String(d?.id || envelopeId || "");
+  if (!id) return null;
   const group = d.scene === "group";
   const authorOpenid = group ? d.group_member_openid : d.user_openid;
   const conversationOpenid = group ? d.group_openid : d.user_openid;
-  const resolved = d.data?.resolved;
+  const resolved = d.data?.resolved || d.data || {};
   if (!authorOpenid || !conversationOpenid) return null;
   if (Number(d.type) === 11 && typeof resolved?.button_data !== "string") return null;
   return {
-    id: String(d.id), kind: group ? "group" : "c2c", authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
+    id, kind: group ? "group" : "c2c", authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
     buttonData: String(resolved?.button_data || ""), buttonId: String(resolved?.button_id || ""), timestamp: String(d.timestamp || ""),
     type: Number(d.type), featureId: resolved?.feature_id ? String(resolved.feature_id) : undefined,
     messageId: resolved?.message_id ? String(resolved.message_id) : undefined,

@@ -19,7 +19,7 @@ let data;
 try { data = JSON.parse(result.stdout); } catch { console.error("Unable to parse npm pack output"); process.exit(1); }
 const files = Array.isArray(data) ? data[0]?.files || [] : data.files || [];
 const paths = files.map((file) => file.path);
-const forbidden = /(^|\/)(node_modules|test|tests|\.github|plans|docs|venv|tessdata|models|files|logs|backup)(\/|$)|(^|\/)(config|state|runtime|gateway|reminders|uploads)\.json$|\.tgz$|\.log$/;
+const forbidden = /(^|\/)(node_modules|test|tests|\.github|plans|docs|venv|tessdata|models|files|logs|backup)(\/|$)|(^|\/)(config|state|runtime|gateway|reminders|buttons|uploads)\.json$|\.tgz$|\.log$/;
 const failures = paths.filter((path) => forbidden.test(path));
 if (!paths.includes("config.example.json")) failures.push("missing config.example.json");
 for (const required of ["package.json", "src/index.ts", "dist/index.js", "bin/pi-qq-link", "bin/qqctl.mjs", "daemon/supervisor.mjs", "README.md", "LICENSE", "CHANGELOG.md"]) {

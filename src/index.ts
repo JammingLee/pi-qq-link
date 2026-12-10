@@ -6,7 +6,7 @@ import { ConversationManager, chunkReply, chunkMarkdownReply, markdownForQq, sum
 import type { QqInbound } from "./security.ts";
 import { sessionKey } from "./security.ts";
 import { CommandButtons } from "./interactions.ts";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { daemonStatus, requestRestart, restartDaemon, setAutostart, startDaemon, stopDaemon } from "./control.ts";
 import { serviceInfo } from "./service.ts";
 import { freshGateway, readGateway } from "./gateway.ts";
@@ -372,7 +372,7 @@ export default function qqBridge(pi: ExtensionAPI) {
     if (!config) { setStatus("QQ: 未配置"); return "未配置：请设置 AppID/AppSecret"; }
     stop();
     const conversations = new ConversationManager(config);
-    const buttons = new CommandButtons();
+    const buttons = new CommandButtons(join(CONFIG_DIR, "buttons.json"));
     const forms = new QQFormManager();
     activeForms = forms;
     conversations.formAsk = (msg, question, options, multiple, validation, timeoutSec) => forms.ask(msg, client, buttons, question, options, multiple, conversations.dedupe.nextSeq(msg), () => conversations.dedupe.advance(msg), validation, timeoutSec);
@@ -590,10 +590,7 @@ export default function qqBridge(pi: ExtensionAPI) {
         authorOpenid: interaction.authorOpenid, conversationOpenid: interaction.conversationOpenid,
         content: "", timestamp: interaction.timestamp, messageType: 0, messageSeq: "", interactionId: interaction.id, attachments: [],
       };
-      if (interaction.type === 11 || interaction.type === 12) {
-        try { await client.respondInteraction(interaction.id, 0); }
-        catch (error) { console.error("[qq] interaction ack failed", error instanceof Error ? error.message : String(error)); }
-      }
+      void client.respondInteraction(interaction.id, 0).catch((error) => logEvent("message.interaction_ack_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
       logEvent("message.interaction", { interactionId: interaction.id, type: interaction.type, featureId: interaction.featureId, feedbackOpt: interaction.feedbackOpt, checked: interaction.checked, action: interaction.action, authorizeScope: interaction.authorizeScope });
       if (interaction.type === 13) return;
       if (interaction.type === 14) {
@@ -611,10 +608,15 @@ export default function qqBridge(pi: ExtensionAPI) {
       }
       const choice = buttons.consume(interaction.buttonData, sessionKey(msg));
       if (!choice) {
-        await client.reply(msg, "按钮已过期或无效，请重新发送 /model、/thinking 或 /resume。", 1).catch(() => {});
+        await replyCommand(client, msg, "按钮已过期或无效，请重新发送 /model、/thinking 或 /resume；也可以直接发送对应文字命令。", 1).catch((error) => logEvent("message.interaction_reply_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
         return;
       }
-      if (choice.action === "answer") { forms.answer(sessionKey(msg), choice.value); return; }
+      if (choice.action === "answer") {
+        const answered = forms.answer(sessionKey(msg), choice.value);
+        if (answered) return;
+        await replyCommand(client, msg, "表单已过期，请重新发送 /form 或直接回复文字。", 1).catch(() => {});
+        return;
+      }
       if (choice.action === "continue") {
         await handle({ ...msg, messageId: interaction.id, content: "请继续", attachments: [] });
         return;

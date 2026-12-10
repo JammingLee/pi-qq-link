@@ -158,12 +158,15 @@ export class QqClient extends EventEmitter<ClientEvents> {
       this.attempt = 0;
       this.setStatus("ready");
     } else if (data.op === 0 && data.t === "INTERACTION_CREATE") {
+      logEvent("interaction.received", { id: String(data.id || data.d?.id || ""), type: Number(data.d?.type || 0), scene: String(data.d?.scene || "") });
       const interaction = parseInteraction(data.t, data.d, data.id || "");
       if (interaction) {
         const reason = authorizeInteraction(interaction, this.config);
         if (reason === "user_not_allowed") { void this.respondInteraction(interaction.id, 4).catch(() => {}); this.emit("unknownUser", interaction.authorOpenid, interaction.kind); }
         else if (reason === "group_not_allowed") { void this.respondInteraction(interaction.id, 4).catch(() => {}); this.emit("unknownUser", interaction.conversationOpenid, "group"); }
         else this.emit("interaction", interaction);
+      } else {
+        logEvent("interaction.ignored", { reason: "unsupported_or_malformed", id: String(data.id || data.d?.id || ""), type: Number(data.d?.type || 0), scene: String(data.d?.scene || "") });
       }
     } else if (data.op === 0 && data.t) {
       const msg = parseInbound(data.t, data.d, data.id || "");
@@ -209,7 +212,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
   async reply(msg: QqInbound, text: string, seq: number, keyboard?: QqKeyboard, markdown = false): Promise<void> {
     const token = await this.getToken();
     const base = msg.kind === "group" ? `/v2/groups/${encodeURIComponent(msg.conversationOpenid)}/messages` : `/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`;
-    const source = msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : msg.interactionId ? { event_id: msg.interactionId } : {};
+    const source = msg.interactionId ? { event_id: msg.interactionId } : msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {};
     const reference = this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
     // Never automatically retry: a timeout may mean QQ already accepted the message.
     const response = await this.request(`${this.apiBase}${base}`, {
@@ -410,9 +413,11 @@ export class QqClient extends EventEmitter<ClientEvents> {
 
   async respondInteraction(interactionId: string, code = 0): Promise<void> {
     const token = await this.getToken();
-    const response = await this.request(`${this.apiBase}/interactions/${encodeURIComponent(interactionId)}`, {
+    // Interaction ACKs are latency-sensitive. Do not wait behind the general
+    // API rate limiter or retry after QQ's short callback window has closed.
+    const response = await this.fetcher(`${this.apiBase}/interactions/${encodeURIComponent(interactionId)}`, {
       method: "PUT", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ code }), signal: AbortSignal.timeout(2500),
+      body: JSON.stringify({ code }), signal: AbortSignal.timeout(2000),
     });
     if (!response.ok) throw new Error(`QQ interaction response failed (HTTP ${response.status})`);
   }

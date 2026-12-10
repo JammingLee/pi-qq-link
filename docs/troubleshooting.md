@@ -53,9 +53,12 @@ journalctl --user -u pi-qq-link -n 100
 
 ## 按钮点击无效
 
-- 确认已订阅 `INTERACTION_CREATE`。
-- 按钮一次性且绑定发起会话，重启后失效。
-- 重新发送 `/model`、`/thinking`、`/resume` 或 `/actions`。
+- 确认已订阅 `INTERACTION_CREATE`，并检查 `INTERACTION (1 << 26)` intent。
+- 查看 `events.jsonl`：`interaction.received` 表示 QQ 已送达；只有 `interaction.ignored` 表示事件结构或类型不受支持；两者都没有说明点击时 WebSocket 可能处于断开/重连状态。
+- 查看 `message.interaction_ack_failed` 和 `message.interaction_reply_failed`。
+- `1.2.1` 起按钮凭证会跨重启保留，互动回复优先使用 `event_id`。
+- 表单问题支持直接回复选项文字或编号，不再完全依赖按钮回调。
+- 按钮一次性且绑定发起会话，重启后旧表单仍需重新发送。
 
 ## 语音/视频/OCR 不可用
 
