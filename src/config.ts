@@ -22,6 +22,9 @@ export type BridgeConfig = {
   groupTools: Record<string, string[]>;
   denyTools: string[];
   dangerousConfirm: boolean;
+  quoteReplies: boolean;
+  verifyMarkdownImages: boolean;
+  allowMentionAll: boolean;
 };
 
 export const CONFIG_DIR = process.env.PI_QQ_CONFIG_DIR || join(homedir(), ".pi", "agent", "qq");
@@ -34,7 +37,7 @@ export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
-  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 30, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true,
+  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 30, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
 };
 
 function list(value: unknown): string[] {
@@ -102,6 +105,9 @@ export function loadConfig(): BridgeConfig | null {
     groupTools: objectListMap(disk.groupTools),
     denyTools: list(disk.denyTools || []),
     dangerousConfirm: disk.dangerousConfirm !== false,
+    quoteReplies: disk.quoteReplies !== false,
+    verifyMarkdownImages: disk.verifyMarkdownImages !== false,
+    allowMentionAll: disk.allowMentionAll === true,
   };
   const runtime = readRuntimeState().config;
   if (runtime.allowedUserOpenids) config.allowedUserOpenids = list(runtime.allowedUserOpenids);
@@ -119,6 +125,9 @@ export function loadConfig(): BridgeConfig | null {
   if (runtime.groupTools) config.groupTools = objectListMap(runtime.groupTools);
   if (runtime.denyTools) config.denyTools = list(runtime.denyTools);
   if (runtime.dangerousConfirm !== undefined) config.dangerousConfirm = runtime.dangerousConfirm !== false;
+  if (runtime.quoteReplies !== undefined) config.quoteReplies = runtime.quoteReplies !== false;
+  if (runtime.verifyMarkdownImages !== undefined) config.verifyMarkdownImages = runtime.verifyMarkdownImages !== false;
+  if (runtime.allowMentionAll !== undefined) config.allowMentionAll = runtime.allowMentionAll === true;
   return config;
 }
 

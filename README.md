@@ -7,6 +7,9 @@
 ## 功能
 
 - 官方 Access Token + WebSocket，支持群 @ 消息、C2C 单聊、引用消息和按钮交互。
+- 原生引用回复、QQ 素材管理、图文卡片、Markdown 图片校验、@用户和受控 @全体成员。
+- 按钮、快捷菜单、消息反馈、清空会话等互动事件。
+- API 全局限频、429/流式限流退避和流式失败降级。
 - 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
 - Markdown 回复、单聊流式输出、输入中状态、骨架状态和快捷按钮。
 - 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析。
@@ -104,7 +107,10 @@ node scripts/install.mjs setup
   "userTools": {},
   "groupTools": {},
   "denyTools": [],
-  "dangerousConfirm": true
+  "dangerousConfirm": true,
+  "quoteReplies": true,
+  "verifyMarkdownImages": true,
+  "allowMentionAll": false
 }
 ```
 

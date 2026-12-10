@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-10
+
+### Added
+
+- Native quoted replies using `message_reference`.
+- QQ material management with `qqbot-media://` Markdown images.
+- Tuwen card messages (`msg_type=8`) and `qq_send_card` tool.
+- Markdown image verification with `force_verify_image_resource`.
+- Native @user and controlled @everyone mentions.
+- Shortcut menu, message feedback and clear-session interaction events.
+- API rate limiting, 429/stream-limit backoff and stream-to-chunk fallback.
+
 ## [1.0.6] - 2026-12-10
 
 ### Fixed
@@ -75,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.0.6...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.1.0
 [1.0.6]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.6
 [1.0.5]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.5
 [1.0.4]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.4

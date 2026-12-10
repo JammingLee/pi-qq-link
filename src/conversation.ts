@@ -10,6 +10,8 @@ import { createQqFileToolExtension } from "./file-tool.ts";
 import { createQqMediaToolExtension } from "./media-tool.ts";
 import { createReminderToolExtension } from "./reminder-tool.ts";
 import { createQQFormToolExtension } from "./forms-tool.ts";
+import { createQQCardToolExtension } from "./card-tool.ts";
+import { createQQMentionToolExtension } from "./mention-tool.ts";
 import type { ReminderScheduler } from "./scheduler.ts";
 import { logEvent } from "./logger.ts";
 
@@ -159,9 +161,9 @@ export function markdownForQq(text: string): string {
     .replace(/__([^_]+)__/g, "**$1**")
     .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1*$2*")
     .replace(/^\s*>\s?/gm, "▍ ")
-    .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, "$&")
+    .replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+|qqbot-media:\/\/[^\s)]+)\)/g, "$&")
     .replace(/(?<!!)\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, "$1（$2）")
-    .replace(/!\[([^\]]*)\]\((?!https?:\/\/)[^)]*\)/g, "$1")
+    .replace(/!\[([^\]]*)\]\((?!https?:\/\/|qqbot-media:\/\/)[^)]*\)/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/~~([^~]+)~~/g, "$1")
     .replace(/^\s*[-+*]\s+\[([ xX])\]\s+/gm, (_match, checked: string) => `• ${checked.toLowerCase() === "x" ? "☑" : "☐"} `)
@@ -238,6 +240,9 @@ export class ConversationManager {
   attachmentReader?: (url: string) => Promise<{ data: Buffer; contentType: string }>;
   fileSender?: (msg: QqInbound, path: string) => Promise<void>;
   mediaSender?: (msg: QqInbound, path: string, type: 1 | 2 | 3) => Promise<void>;
+  materialUploader?: (path: string) => Promise<{ url: string; previewUrl: string }>;
+  cardSender?: (msg: QqInbound, card: { title: string; description: string; url: string; picUrl: string }) => Promise<void>;
+  mentionSender?: (msg: QqInbound, text: string) => Promise<void>;
   reminderScheduler?: ReminderScheduler;
   formAsk?: (msg: QqInbound, question: string, options: string[], multiple: boolean, validation?: { type: string; pattern?: string }, timeoutSec?: number) => Promise<string[]>;
   constructor(config: BridgeConfig, dedupe = new DedupeStore(), attachmentReader?: (url: string) => Promise<{ data: Buffer; contentType: string }>) { this.config = config; this.dedupe = dedupe; this.attachmentReader = attachmentReader; }
@@ -275,7 +280,7 @@ export class ConversationManager {
       };
       loader = new DefaultResourceLoader({
         cwd: workspace, agentDir: getAgentDir(), noExtensions: false, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-        systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.`,
+        systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. For local screenshots or charts that should appear inside Markdown, use qq_markdown_image to upload them to QQ material management. For a news item, report result or link preview, use qq_send_card. To mention a group member or the whole group, use qq_mention; @everyone is disabled unless the owner explicitly enables it. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.`,
         extensionFactories: [
           (pi) => {
             pi.on("tool_call", async (event) => {
@@ -306,12 +311,20 @@ export class ConversationManager {
           createQqMediaToolExtension(workspace, async (target, path, type) => {
             if (!this.mediaSender) throw new Error("QQ 媒体发送未配置");
             await this.mediaSender(target, path, type);
-          }, msg),
+          }, msg, this.materialUploader ? async (path) => (await this.materialUploader!(path)).url : undefined),
           createReminderToolExtension(this.reminderScheduler!, msg),
           createQQFormToolExtension((question, options, multiple, validation, timeoutSec) => {
             if (!this.formAsk) throw new Error("QQ 表单未初始化");
             return this.formAsk(msg, question, options, multiple, validation, timeoutSec);
           }, msg),
+          createQQCardToolExtension(workspace, async (target, card) => {
+            if (!this.cardSender) throw new Error("QQ 图文卡片发送未配置");
+            await this.cardSender(target, card);
+          }, this.materialUploader, msg),
+          createQQMentionToolExtension(async (target, text) => {
+            if (!this.mentionSender) throw new Error("QQ 原生提醒未配置");
+            await this.mentionSender(target, text);
+          }, this.config.allowMentionAll, msg),
         ],
       });
       await loader.reload();

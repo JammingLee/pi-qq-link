@@ -12,6 +12,7 @@ export type QqInbound = {
   timestamp: string;
   messageType: number;
   messageSeq: string;
+  referenceId?: string;
   interactionId?: string;
   attachments: QqAttachment[];
 };
@@ -39,12 +40,12 @@ export function parseInbound(t: string, d: any, envelopeId: string): QqInbound |
   visit(d, 0);
   const content = texts.join("\n").trim();
   if (!content && !attachments.length) return null;
+  const messageSeq = String(d.message_scene?.ext?.find((v: string) => v.startsWith("msg_idx="))?.slice(8) || "");
   return {
     kind: group ? "group" : "c2c", eventId: String(envelopeId || d.id),
     messageId: String(d.id), authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
     content, timestamp: String(d.timestamp || ""), messageType: Number(d.message_type ?? 0),
-    messageSeq: String(d.message_scene?.ext?.find((v: string) => v.startsWith("msg_idx="))?.slice(8) || ""),
-    attachments: attachments.slice(0, 3),
+    messageSeq, referenceId: messageSeq || undefined, attachments: attachments.slice(0, 3),
   };
 }
 
@@ -59,16 +60,27 @@ export function authorize(msg: QqInbound, config: BridgeConfig): string | null {
 export type QqInteraction = {
   id: string; kind: "group" | "c2c"; authorOpenid: string; conversationOpenid: string;
   buttonData: string; buttonId: string; timestamp: string;
+  type: number; featureId?: string; messageId?: string; feedbackOpt?: string; checked?: number; action?: string; authorizeScope?: string;
 };
 
 export function parseInteraction(t: string, d: any, envelopeId: string): QqInteraction | null {
-  if (t !== "INTERACTION_CREATE" || d?.type !== 11 || !d?.id || (d.scene !== "group" && d.scene !== "c2c")) return null;
+  if (t !== "INTERACTION_CREATE" || ![11, 12, 13, 14, 15, 16, 18, 19].includes(Number(d?.type)) || !d?.id || (d.scene !== "group" && d.scene !== "c2c")) return null;
   const group = d.scene === "group";
   const authorOpenid = group ? d.group_member_openid : d.user_openid;
   const conversationOpenid = group ? d.group_openid : d.user_openid;
   const resolved = d.data?.resolved;
-  if (!authorOpenid || !conversationOpenid || typeof resolved?.button_data !== "string") return null;
-  return { id: String(d.id), kind: group ? "group" : "c2c", authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid), buttonData: resolved.button_data, buttonId: String(resolved.button_id || ""), timestamp: String(d.timestamp || "") };
+  if (!authorOpenid || !conversationOpenid) return null;
+  if (Number(d.type) === 11 && typeof resolved?.button_data !== "string") return null;
+  return {
+    id: String(d.id), kind: group ? "group" : "c2c", authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
+    buttonData: String(resolved?.button_data || ""), buttonId: String(resolved?.button_id || ""), timestamp: String(d.timestamp || ""),
+    type: Number(d.type), featureId: resolved?.feature_id ? String(resolved.feature_id) : undefined,
+    messageId: resolved?.message_id ? String(resolved.message_id) : undefined,
+    feedbackOpt: resolved?.feedback_opt ? String(resolved.feedback_opt) : undefined,
+    checked: resolved?.checked == null ? undefined : Number(resolved.checked),
+    action: resolved?.action ? String(resolved.action) : undefined,
+    authorizeScope: resolved?.authorize_data?.scope ? String(resolved.authorize_data.scope) : undefined,
+  };
 }
 
 export function authorizeInteraction(interaction: QqInteraction, config: BridgeConfig): string | null {

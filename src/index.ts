@@ -264,7 +264,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     }
     writeRuntimeState(runtime); Object.assign(config, loadConfig()!); return "已清除运行时配置覆盖。";
   }
-  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm"]);
+  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll"]);
   if (!allowed.has(key)) return `不支持的配置项：${key}`;
   if (!value) return `请提供值，例如 /config ${key} ...`;
   let parsed: unknown = value;
@@ -296,6 +296,15 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) return "denyTools 必须是工具名数组";
   } else if (key === "dangerousConfirm") {
     if (value !== "true" && value !== "false") return "dangerousConfirm 只能是 true 或 false。";
+    parsed = value === "true";
+  } else if (key === "quoteReplies") {
+    if (value !== "true" && value !== "false") return "quoteReplies 只能是 true 或 false。";
+    parsed = value === "true";
+  } else if (key === "verifyMarkdownImages") {
+    if (value !== "true" && value !== "false") return "verifyMarkdownImages 只能是 true 或 false。";
+    parsed = value === "true";
+  } else if (key === "allowMentionAll") {
+    if (value !== "true" && value !== "false") return "allowMentionAll 只能是 true 或 false。";
     parsed = value === "true";
   } else {
     const n = Number(value); if (!Number.isFinite(n)) return "配置值必须是数字。"; parsed = n;
@@ -380,6 +389,20 @@ export default function qqBridge(pi: ExtensionAPI) {
       await client.sendMedia(msg, path, type, seq);
       conversations.dedupe.advance(msg);
       logEvent("message.media_sent", { messageId: msg.messageId, kind: msg.kind, path, type });
+    };
+    conversations.materialUploader = async (path) => {
+      const result = await client.uploadMaterialImage(path);
+      return { url: result.url, previewUrl: result.previewUrl };
+    };
+    conversations.cardSender = async (msg, card) => {
+      const seq = conversations.dedupe.nextSeq(msg);
+      await client.sendTuwenCard(msg, card, seq);
+      conversations.dedupe.advance(msg);
+    };
+    conversations.mentionSender = async (msg, text) => {
+      const seq = conversations.dedupe.nextSeq(msg);
+      await client.reply(msg, text, seq, undefined, true);
+      conversations.dedupe.advance(msg);
     };
     client.on("status", (state, detail) => {
       const labels = { connecting: "连接中", ready: "已连接", disconnected: "已断开", error: "错误" };
@@ -502,15 +525,22 @@ export default function qqBridge(pi: ExtensionAPI) {
         logEvent("message.model_completed", { messageId: msg.messageId, durationMs: Date.now() - executeStartedAt, totalDurationMs: Date.now() - startedAt });
         if (useStream) {
           if (!streamBuffer) streamBuffer = answer;
-          await flushStream(true);
+          let streamError: unknown;
+          try { await flushStream(true); }
+          catch (error) { streamError = error; }
           conversations.dedupe.advance(msg);
-          if (config.quickActions) {
-            const keyboard = quickActionKeyboard(msg, buttons);
-            await client.reply(msg, "快捷操作", conversations.dedupe.nextSeq(msg), keyboard, true);
-            conversations.dedupe.advance(msg);
+          if (streamError) {
+            logEvent("message.stream_failed", { messageId: msg.messageId, error: streamError instanceof Error ? streamError.message : String(streamError) });
+            if (streamId) await client.recall(msg, streamId).catch(() => {});
+          } else {
+            if (config.quickActions) {
+              const keyboard = quickActionKeyboard(msg, buttons);
+              await client.reply(msg, "快捷操作", conversations.dedupe.nextSeq(msg), keyboard, true);
+              conversations.dedupe.advance(msg);
+            }
+            logEvent("message.stream_completed", { messageId: msg.messageId, chunks: streamIndex });
+            return;
           }
-          logEvent("message.stream_completed", { messageId: msg.messageId, chunks: streamIndex });
-          return;
         }
         const allChunks = config.replyFormat === "markdown" ? chunkMarkdownReply(answer) : chunkReply(answer);
         const chunks = allChunks.slice(0, config.maxReplyChunks);
@@ -556,14 +586,30 @@ export default function qqBridge(pi: ExtensionAPI) {
         authorOpenid: interaction.authorOpenid, conversationOpenid: interaction.conversationOpenid,
         content: "", timestamp: interaction.timestamp, messageType: 0, messageSeq: "", interactionId: interaction.id, attachments: [],
       };
-      try { await client.respondInteraction(interaction.id, 0); }
-      catch (error) { console.error("[qq] interaction ack failed", error instanceof Error ? error.message : String(error)); }
+      if (interaction.type === 11 || interaction.type === 12) {
+        try { await client.respondInteraction(interaction.id, 0); }
+        catch (error) { console.error("[qq] interaction ack failed", error instanceof Error ? error.message : String(error)); }
+      }
+      logEvent("message.interaction", { interactionId: interaction.id, type: interaction.type, featureId: interaction.featureId, feedbackOpt: interaction.feedbackOpt, checked: interaction.checked, action: interaction.action, authorizeScope: interaction.authorizeScope });
+      if (interaction.type === 13) return;
+      if (interaction.type === 14) {
+        const reply = await handleSlashCommand("new", config, msg, client, conversations, buttons, scheduler);
+        if (reply) await replyCommand(client, msg, reply).catch(() => {});
+        return;
+      }
+      if ([15, 16, 18, 19].includes(interaction.type)) return;
+      if (interaction.type === 12) {
+        const command = String(interaction.featureId || interaction.buttonData || "").replace(/^\//, "");
+        if (!command) { await client.reply(msg, "快捷菜单未绑定命令。", 1).catch(() => {}); return; }
+        const reply = await handleSlashCommand(command, config, msg, client, conversations, buttons, scheduler);
+        if (reply) await replyCommand(client, msg, reply).catch(() => {});
+        return;
+      }
       const choice = buttons.consume(interaction.buttonData, sessionKey(msg));
       if (!choice) {
         await client.reply(msg, "按钮已过期或无效，请重新发送 /model、/thinking 或 /resume。", 1).catch(() => {});
         return;
       }
-      logEvent("message.interaction", { interactionId: interaction.id, action: choice.action });
       if (choice.action === "answer") { forms.answer(sessionKey(msg), choice.value); return; }
       if (choice.action === "continue") {
         await handle({ ...msg, messageId: interaction.id, content: "请继续", attachments: [] });

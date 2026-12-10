@@ -17,5 +17,8 @@
   "userTools": {},
   "groupTools": {},
   "denyTools": [],
-  "dangerousConfirm": true
+  "dangerousConfirm": true,
+  "quoteReplies": true,
+  "verifyMarkdownImages": true,
+  "allowMentionAll": false
 }

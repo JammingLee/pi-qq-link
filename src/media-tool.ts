@@ -32,6 +32,7 @@ export function createQqMediaToolExtension(
   workspace: string,
   send: (msg: QqInbound, path: string, type: 1 | 2 | 3) => Promise<void>,
   msg: QqInbound,
+  uploadImage?: (path: string) => Promise<string>,
 ): ExtensionFactory {
   return (pi) => {
     pi.registerTool({
@@ -59,6 +60,39 @@ export function createQqMediaToolExtension(
         const type = mediaType(target, params.type ? String(params.type) : undefined);
         await send(msg, target, type);
         return { content: [{ type: "text", text: `已发送${type === 1 ? "图片" : type === 2 ? "视频" : "语音"}：${basename(target)}（${info.size} bytes）` }], details: { path: target, type, size: info.size } };
+      },
+    });
+
+    pi.registerTool({
+      name: "qq_markdown_image",
+      label: "QQ Markdown 素材图片",
+      description: "上传本地图片到 QQ 素材管理，返回可直接嵌入 Markdown 的 qqbot-media:// 图片语法。适合截图、图表和报告配图。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "图片绝对路径，或相对 QQ 工作区的路径" },
+          alt: { type: "string", description: "图片说明" },
+          width: { type: "number", description: "显示宽度像素" },
+          height: { type: "number", description: "显示高度像素" },
+        },
+        required: ["path"],
+        additionalProperties: false,
+      },
+      async execute(_id, params: any) {
+        if (!uploadImage) throw new Error("QQ 素材上传未配置");
+        const raw = String(params.path || "").trim();
+        if (!raw) throw new Error("请提供图片路径");
+        const target = isAbsolute(raw) ? resolve(raw) : resolve(workspace, raw);
+        const roots = [resolve(workspace), resolve(homedir(), "Desktop"), resolve(homedir(), "Downloads")];
+        if (!roots.some((root) => inside(root, target))) throw new Error("只能使用工作区、桌面或下载目录中的图片");
+        const info = await stat(target);
+        if (!info.isFile()) throw new Error("路径不是文件");
+        if (info.size > 10 * 1024 * 1024) throw new Error("素材图片不能超过 10 MB");
+        const url = await uploadImage(target);
+        const alt = String(params.alt || basename(target)).replace(/[\]\r\n]/g, " ").slice(0, 80);
+        const size = params.width || params.height ? ` #${Math.max(1, Number(params.width) || 0)}px #${Math.max(1, Number(params.height) || 0)}px` : "";
+        const markdown = `![${alt}${size}](${url})`;
+        return { content: [{ type: "text", text: markdown }], details: { path: target, url, markdown } };
       },
     });
 

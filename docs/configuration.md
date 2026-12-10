@@ -16,6 +16,9 @@
 - `groupTools`：群 OpenID 到工具数组的映射。
 - `denyTools`：全局禁用工具。
 - `dangerousConfirm`：危险 Bash 命令是否要求用户确认，默认 `true`。
+- `quoteReplies`：是否使用原生引用回复，默认 `true`。
+- `verifyMarkdownImages`：Markdown 图片转存失败时是否中断发送，默认 `true`。
+- `allowMentionAll`：是否允许 @全体成员，默认 `false`；需要机器人是群管理员且每群每天一次。
 
 通配符示例：
 

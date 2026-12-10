@@ -19,13 +19,15 @@ const { CommandButtons } = await import("../src/interactions.ts");
 const { describeAttachments, prepareAttachments } = await import("../src/attachments.ts");
 const { createSkillToolExtension, validateSkillProgram } = await import("../src/skill-exec.ts");
 const { createQqMediaToolExtension } = await import("../src/media-tool.ts");
+const { createQQMentionToolExtension } = await import("../src/mention-tool.ts");
 const { ReminderScheduler, parseReminderTime } = await import("../src/scheduler.ts");
 const { QQFormManager } = await import("../src/forms.ts");
+const { rateLimitPolicy } = await import("../src/rate-limit.ts");
 
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
   allowedUserOpenids: ["u1"], allowedGroupOpenids: ["g1"], allowedTools: ["read"],
-  workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true,
+  workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
 };
 const group = parseInbound("GROUP_AT_MESSAGE_CREATE", {
   id: "m1", content: " hello ", group_openid: "g1", message_type: 0,
@@ -34,7 +36,7 @@ const group = parseInbound("GROUP_AT_MESSAGE_CREATE", {
 const c2c = parseInbound("C2C_MESSAGE_CREATE", { id: "m2", content: "hi", author: { user_openid: "u1" } }, "e2")!;
 
 test("parses group and C2C messages and enforces both whitelists", () => {
-  assert.equal(group.authorOpenid, "u1"); assert.equal(group.messageSeq, "42");
+  assert.equal(group.authorOpenid, "u1"); assert.equal(group.messageSeq, "42"); assert.equal(group.referenceId, "42");
   assert.equal(authorize(group, config), null); assert.equal(authorize(c2c, config), null);
   assert.equal(authorize(group, { ...config, allowedGroupOpenids: [] }), "group_not_allowed");
   assert.equal(authorize(c2c, { ...config, allowedUserOpenids: [] }), "user_not_allowed");
@@ -44,6 +46,10 @@ test("parses group and C2C messages and enforces both whitelists", () => {
   const interaction = parseInteraction("INTERACTION_CREATE", { id: "i1", type: 11, scene: "group", group_openid: "g1", group_member_openid: "u1", data: { resolved: { button_data: "qq:test", button_id: "b1" } } }, "e");
   assert.equal(interaction?.authorOpenid, "u1");
   assert.equal(authorizeInteraction(interaction!, config), null);
+  const feedback = parseInteraction("INTERACTION_CREATE", { id: "f1", type: 13, scene: "c2c", user_openid: "u1", data: { resolved: { message_id: "bot-1", feedback_opt: "LIKE", checked: 1 } } }, "e");
+  assert.equal(feedback?.type, 13); assert.equal(feedback?.feedbackOpt, "LIKE"); assert.equal(feedback?.messageId, "bot-1");
+  const menu = parseInteraction("INTERACTION_CREATE", { id: "menu1", type: 12, scene: "c2c", user_openid: "u1", data: { resolved: { feature_id: "status" } } }, "e");
+  assert.equal(menu?.type, 12); assert.equal(menu?.featureId, "status");
   assert.equal(authorizeInteraction(interaction!, { ...config, allowedGroupOpenids: [] }), "group_not_allowed");
   const quoted = parseInbound("GROUP_AT_MESSAGE_CREATE", { id: "q1", content: " ", message_type: 103, group_openid: "g1", author: { member_openid: "u1" }, msg_elements: [{ message_type: 103, content: "读取这个文件", attachments: [{ url: "https://example.com/a.docx", filename: "a.docx", content_type: "file", size: 123 }] }] }, "e");
   assert.equal(quoted?.content, "读取这个文件");
@@ -75,6 +81,7 @@ test("converts Markdown replies to QQ plain text", () => {
   assert.match(markdown, /项目：名称；值：Pi/);
   assert.doesNotMatch(markdown, /~~|`|\]\(|^> |___|__/m);
   assert.match(markdownForQq("![远程图片](https://example.com/a.png)"), /!\[远程图片\]\(https:\/\/example.com\/a.png\)/);
+  assert.match(markdownForQq("![素材图片](qqbot-media://image/v1/abc)"), /qqbot-media:\/\/image\/v1\/abc/);
   assert.doesNotMatch(markdownForQq("![本地图片](/tmp/a.png)"), /!\[/);
   assert.deepEqual(chunkMarkdownReply("**hello**"), ["**hello**"]);
   const long = `${"第一段。".repeat(120)}\n\n${"第二段。".repeat(120)}`;
@@ -289,6 +296,14 @@ test("QQ media tool detects and sends images, videos and voice", async () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("QQ rate limit policy separates active, passive, stream and upload traffic", () => {
+  assert.equal(rateLimitPolicy("https://api.bot.qq.com/app/getAppAccessToken").requestsPerSecond, 2);
+  assert.equal(rateLimitPolicy("https://api.bot.qq.com/v2/users/u/stream_messages").requestsPerSecond, 40);
+  assert.equal(rateLimitPolicy("https://api.bot.qq.com/v2/groups/g/upload_prepare").requestsPerSecond, 8);
+  assert.equal(rateLimitPolicy("https://api.bot.qq.com/v2/users/u/messages", { msg_id: "m" }).requestsPerSecond, 20);
+  assert.equal(rateLimitPolicy("https://api.bot.qq.com/v2/users/u/messages", { content: "active" }).requestsPerSecond, 0.3);
+});
+
 test("reminder scheduler persists, lists, cancels and runs due tasks", async () => {
   const sent: string[] = [];
   const scheduler = new ReminderScheduler(async (reminder) => { sent.push(reminder.id); });
@@ -330,6 +345,36 @@ test("QQ forms wait for button answers and support text answers", async () => {
   assert.deepEqual(await textPending, ["因为需要更多信息"]);
 });
 
+test("client sends QQ tuwen cards", async () => {
+  let sent: any;
+  const fetcher = (async (url: any, init: any) => {
+    if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    sent = JSON.parse(init.body); return new Response(JSON.stringify({ id: "card-1" }));
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  await client.sendTuwenCard(group, { title: "标题", description: "描述", url: "https://example.com", picUrl: "https://example.com/a.png" }, 1);
+  assert.equal(sent.msg_type, 8);
+  assert.deepEqual(sent.card, { type: "tuwen", content: { title: "标题", description: "描述", url: "https://example.com", pic_url: "https://example.com/a.png" } });
+  await assert.rejects(() => client.sendTuwenCard(group, { title: "标题", description: "描述", url: "http://example.com", picUrl: "https://example.com/a.png" }, 1), /HTTPS/);
+});
+
+test("client uploads Markdown material images and returns qqbot-media URLs", async () => {
+  const file = join(testRoot, "material.png"); writeFileSync(file, Buffer.from("fake-png"));
+  let prepared: any; let completed: any;
+  const fetcher = (async (url: any, init: any) => {
+    if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    if (String(url).endsWith("media-images/prepare")) { prepared = JSON.parse(init.body); return new Response(JSON.stringify({ upload_id: "u1", presigned_url: "https://upload.example/image", expires_in: 3600 })); }
+    if (init.method === "PUT") return new Response("", { headers: { etag: '"abc123"' } });
+    if (String(url).endsWith("media-images/complete")) { completed = JSON.parse(init.body); return new Response(JSON.stringify({ image_id: "img1", url: "qqbot-media://image/v1/token", preview_url: "https://preview.example/image", ttl: 7776000 })); }
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  const result = await client.uploadMaterialImage(file);
+  assert.equal(prepared.content_type, "image/png");
+  assert.equal(completed.upload_id, "u1"); assert.equal(completed.md5, "abc123");
+  assert.equal(result.url, "qqbot-media://image/v1/token");
+});
+
 test("client uploads large media through chunked upload", async () => {
   const file = join(testRoot, "large.bin"); writeFileSync(file, Buffer.alloc(6 * 1024 * 1024, 1));
   const calls: string[] = [];
@@ -359,6 +404,15 @@ test("client recalls the last bot message", async () => {
   await client.reply(c2c, "hello", 1);
   assert.equal(await client.recall(c2c), "bot-message-1");
   assert.match(deleted, /bot-message-1$/);
+});
+
+test("QQ mention tool emits native tags and enforces all-mention policy", async () => {
+  const sent: string[] = [];
+  let definition: any;
+  createQQMentionToolExtension(async (_msg, text) => { sent.push(text); }, false, group)({ registerTool: (tool: any) => { definition = tool; } } as any);
+  await definition.execute("id", { text: "请看公告", userOpenid: "user-1" });
+  assert.match(sent[0], /<qqbot-at-user id="user-1" \/>/);
+  await assert.rejects(() => definition.execute("id", { text: "公告", all: true }), /尚未开启/);
 });
 
 test("runtime config commands are private-only, validated, immediate and clearable", async () => {
@@ -440,6 +494,7 @@ test("client authenticates, stays connected, replies passively and stops", async
     if (String(url).endsWith("/gateway")) { gateways++; return new Response(JSON.stringify({ url: "wss://mock" }), { status: 200 }); }
     replies++; const body = JSON.parse(init.body);
     assert.equal(body.msg_id, "m1"); assert.equal(body.msg_seq, 1); assert.equal(body.msg_type, 0);
+    assert.deepEqual(body.message_reference, { message_id: "42" });
     assert.equal(init.headers.Authorization, "QQBot token");
     return new Response(JSON.stringify({ id: "reply" }), { status: 200 });
   }) as typeof fetch;
@@ -469,7 +524,7 @@ test("client sends markdown keyboards and acknowledges interactions", async () =
   const client = new QqClient(config, fetcher);
   const keyboard = { content: { rows: [{ buttons: [{ id: "b1", render_data: { label: "确定", visited_label: "已选择", style: 1 }, action: { type: 1 as const, permission: { type: 2 as const, specify_role_ids: [], specify_user_ids: [] }, click_limit: 1 as const, data: "qq:test", at_bot_show_channel_list: false as const } }] }] } };
   await client.reply(group, "请选择", 1, keyboard);
-  assert.equal(sent.msg_type, 2); assert.equal(sent.markdown.content, "请选择"); assert.deepEqual(sent.keyboard, keyboard);
+  assert.equal(sent.msg_type, 2); assert.equal(sent.markdown.content, "请选择"); assert.equal(sent.markdown.force_verify_image_resource, true); assert.deepEqual(sent.keyboard, keyboard);
   await client.reply(group, "**加粗** 和 *斜体*", 2, undefined, true);
   assert.equal(sent.msg_type, 2); assert.equal(sent.markdown.content, "**加粗** 和 *斜体*");
   await client.respondInteraction("i/1", 0);
