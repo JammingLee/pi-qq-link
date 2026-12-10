@@ -10,6 +10,7 @@
 - 原生引用回复、QQ 素材管理、图文卡片、Markdown 图片校验、@用户和受控 @全体成员。
 - 按钮、快捷菜单、消息反馈、清空会话等互动事件。
 - 按钮凭证跨重启保留；按钮异常时可回复选项文字或编号。
+- 流式失败时会重试撤回不完整消息；撤回失败则先提示“上一条流式回复不完整，请以下一条完整回复为准”。完整降级回复使用纯文本，避免显示原始 Markdown 符号；连续失败会临时关闭流式。
 - API 全局限频、429/流式限流退避和流式失败降级。
 - 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
 - Markdown 回复、单聊流式输出、输入中状态、骨架状态和快捷按钮。
@@ -52,13 +53,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.2.1
+pi install npm:pi-qq-link@1.2.2
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.2.1
+pi install git:github.com/JammingLee/pi-qq-link@v1.2.2
 ```
 
 从源码开发：
@@ -226,7 +227,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.2.1
+pi install npm:pi-qq-link@1.2.2
 ```
 
 ## 卸载

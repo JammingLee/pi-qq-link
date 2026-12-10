@@ -14,6 +14,7 @@ import { qqRuntime } from "./runtime.ts";
 import { logEvent, readRecentEvents } from "./logger.ts";
 import { ReminderScheduler, parseReminderTime, type Reminder } from "./scheduler.ts";
 import { QQFormManager } from "./forms.ts";
+import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy } from "./stream-policy.ts";
 
 const RESUME_PAGE_SIZE = 4;
 
@@ -373,6 +374,7 @@ export default function qqBridge(pi: ExtensionAPI) {
     stop();
     const conversations = new ConversationManager(config);
     const buttons = new CommandButtons(join(CONFIG_DIR, "buttons.json"));
+    const streamPolicy = new StreamFallbackPolicy();
     const forms = new QQFormManager();
     activeForms = forms;
     conversations.formAsk = (msg, question, options, multiple, validation, timeoutSec) => forms.ask(msg, client, buttons, question, options, multiple, conversations.dedupe.nextSeq(msg), () => conversations.dedupe.advance(msg), validation, timeoutSec);
@@ -420,10 +422,10 @@ export default function qqBridge(pi: ExtensionAPI) {
       if (state === "ready") ctx.ui.notify("QQ 机器人已连接", "info");
     });
     client.on("unknownUser", (openid, kind) => ctx.ui.notify(`QQ 未授权访问：${kind} ${openid}（可用 /qq allow 授权）`, "warning"));
-    const deliver = async (msg: QqInbound, chunks: string[], keyboard?: ReturnType<CommandButtons["keyboard"]>) => {
+    const deliver = async (msg: QqInbound, chunks: string[], keyboard?: ReturnType<CommandButtons["keyboard"]>, markdown = config.replyFormat === "markdown") => {
       let seq = conversations.dedupe.nextSeq(msg);
       for (const [index, chunk] of chunks.entries()) {
-        await client.reply(msg, chunk, seq, index === chunks.length - 1 ? keyboard : undefined, config.replyFormat === "markdown");
+        await client.reply(msg, chunk, seq, index === chunks.length - 1 ? keyboard : undefined, markdown);
         seq = conversations.dedupe.advance(msg);
       }
       qqRuntime.queuedMessages = conversations.queuedMessages;
@@ -453,7 +455,7 @@ export default function qqBridge(pi: ExtensionAPI) {
         const startedAt = Date.now();
         if (saved) { logEvent("message.resume_delivery", { messageId: msg.messageId, chunks: saved.length }); await deliver(msg, saved); return; }
         if (!session) throw new Error("Pi session unavailable");
-        const useStream = msg.kind === "c2c" && config.streamReplies && config.replyFormat === "markdown";
+        const useStream = msg.kind === "c2c" && config.streamReplies && config.replyFormat === "markdown" && streamPolicy.canStream();
         let inputTimer: ReturnType<typeof setInterval> | undefined;
         let inputRefreshes = 0;
         const refreshInput = async () => {
@@ -527,6 +529,7 @@ export default function qqBridge(pi: ExtensionAPI) {
           } : undefined);
         } finally { if (progressTimer) clearTimeout(progressTimer); if (inputTimer) clearInterval(inputTimer); if (skeletonTimer) clearTimeout(skeletonTimer); }
         logEvent("message.model_completed", { messageId: msg.messageId, durationMs: Date.now() - executeStartedAt, totalDurationMs: Date.now() - startedAt });
+        let fallbackPlainText = false;
         if (useStream) {
           if (!streamBuffer) streamBuffer = answer;
           let streamError: unknown;
@@ -534,9 +537,17 @@ export default function qqBridge(pi: ExtensionAPI) {
           catch (error) { streamError = error; }
           conversations.dedupe.advance(msg);
           if (streamError) {
-            logEvent("message.stream_failed", { messageId: msg.messageId, error: streamError instanceof Error ? streamError.message : String(streamError) });
-            if (streamId) await client.recall(msg, streamId).catch(() => {});
+            fallbackPlainText = true;
+            const policy = streamPolicy.failure();
+            const recalled = streamId ? await client.recallStream(msg, streamId) : true;
+            logEvent("message.stream_failed", { messageId: msg.messageId, error: streamError instanceof Error ? streamError.message : String(streamError), streamId, recalled, streamingDisabled: policy.disabled, disabledUntil: policy.disabled ? new Date(policy.disabledUntil).toISOString() : undefined });
+            if (!recalled) {
+              const noticeSeq = conversations.dedupe.nextSeq(msg);
+              await client.reply(msg, STREAM_FALLBACK_NOTICE, noticeSeq, undefined, false).catch((error) => logEvent("message.stream_notice_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
+              conversations.dedupe.advance(msg);
+            }
           } else {
+            streamPolicy.success();
             if (config.quickActions) {
               const keyboard = quickActionKeyboard(msg, buttons);
               await client.reply(msg, "快捷操作", conversations.dedupe.nextSeq(msg), keyboard, true);
@@ -546,11 +557,11 @@ export default function qqBridge(pi: ExtensionAPI) {
             return;
           }
         }
-        const allChunks = config.replyFormat === "markdown" ? chunkMarkdownReply(answer) : chunkReply(answer);
+        const allChunks = fallbackPlainText || config.replyFormat === "text" ? chunkReply(answer) : chunkMarkdownReply(answer);
         const chunks = allChunks.slice(0, config.maxReplyChunks);
-        if (allChunks.length > chunks.length && chunks.length) chunks[chunks.length - 1] += "\n（内容较长，已截断）";
+        if (allChunks.length > chunks.length && chunks[0]) chunks[chunks.length - 1] += "\n（内容较长，已截断）";
         conversations.dedupe.checkpointAnswer(msg, chunks);
-        await deliver(msg, chunks, config.quickActions ? quickActionKeyboard(msg, buttons) : undefined);
+        await deliver(msg, chunks, fallbackPlainText ? undefined : config.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && config.replyFormat === "markdown");
       }, async (message) => {
         qqRuntime.queuedMessages = conversations.queuedMessages;
         logEvent("message.failed", { messageId: msg.messageId, error: message, hasCheckpoint: conversations.dedupe.hasAnswer(msg) });

@@ -82,6 +82,17 @@ journalctl --user -u pi-qq-link -n 100
 - 检查 `streamReplies` 是否为 `true`。
 - 查看 `message.stream_chunk` 和 `message.stream_skeleton` 日志。
 
+## 流式回复不完整，随后又出现完整回复
+
+`1.2.2` 起会重试撤回不完整的流式消息；如果撤回失败，先发送“上一条流式回复不完整，请以下一条完整回复为准”，再以纯文本发送完整分段回复，避免出现 `**`、反引号等原始符号。连续流式失败会临时关闭流式 10 分钟。
+
+排查时查看 `events.jsonl`：
+
+- `message.stream_failed`：包含 HTTP 状态、QQ 错误码、错误消息和 trace ID。
+- `message.stream_recall_failed`：不完整流式消息撤回失败。
+- `message.stream_notice_failed`：更正提示发送失败。
+- `message.stream_completed`：流式正常结束。
+
 ## 后台重启
 
 ```bash

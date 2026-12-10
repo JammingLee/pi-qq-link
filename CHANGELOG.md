@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-10
+
+### Fixed
+
+- Retry recalling incomplete stream messages and log recall failures instead of failing silently.
+- Send a clear correction notice when an incomplete stream cannot be removed before the full fallback answer.
+- Send the fallback answer as plain text so raw Markdown symbols are not shown after a stream failure.
+- Temporarily disable single-chat streaming after repeated stream failures to avoid duplicate partial answers.
+- Include QQ stream error messages and trace IDs in structured logs.
+
 ## [1.2.1] - 2026-12-10
 
 ### Fixed
@@ -115,7 +125,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.2
 [1.2.1]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.1
 [1.2.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.0
 [1.1.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.1.0

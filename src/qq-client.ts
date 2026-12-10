@@ -204,7 +204,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
       signal: AbortSignal.timeout(20_000),
     });
     const data: any = await response.json().catch(() => ({}));
-    if (!response.ok || !data.id || (data.err_code !== undefined && Number(data.err_code) !== 0)) throw new Error(`QQ stream reply failed (HTTP ${response.status}, code ${data.err_code ?? "none"})`);
+    if (!response.ok || !data.id || (data.err_code !== undefined && Number(data.err_code) !== 0)) throw new Error(`QQ stream reply failed (HTTP ${response.status}, code ${data.err_code ?? data.code ?? "none"}, message ${data.message || data.msg || "none"}, trace ${data.trace_id || "none"})`);
     this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(data.id));
     return String(data.id);
   }
@@ -420,6 +420,15 @@ export class QqClient extends EventEmitter<ClientEvents> {
       body: JSON.stringify({ code }), signal: AbortSignal.timeout(2000),
     });
     if (!response.ok) throw new Error(`QQ interaction response failed (HTTP ${response.status})`);
+  }
+
+  async recallStream(msg: QqInbound, messageId: string): Promise<boolean> {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { await this.recall(msg, messageId); return true; }
+      catch (error) { if (attempt === 2) { logEvent("message.stream_recall_failed", { messageId, error: error instanceof Error ? error.message : String(error) }); return false; } }
+      await sleep(400 * 2 ** attempt);
+    }
+    return false;
   }
 
   stop() {

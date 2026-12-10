@@ -24,6 +24,7 @@ const { ReminderScheduler, parseReminderTime } = await import("../src/scheduler.
 const { QQFormManager } = await import("../src/forms.ts");
 const { rateLimitPolicy } = await import("../src/rate-limit.ts");
 const { pythonBin } = await import("../src/dependencies.ts");
+const { StreamFallbackPolicy } = await import("../src/stream-policy.ts");
 
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
@@ -354,6 +355,30 @@ test("QQ forms wait for button answers and support text answers", async () => {
   const textPending = forms.ask(c2c, client, buttons, "请说明原因", [], false);
   assert.equal(await forms.answerText({ ...c2c, content: "因为需要更多信息" }), true);
   assert.deepEqual(await textPending, ["因为需要更多信息"]);
+});
+
+test("stream fallback policy disables streaming after repeated failures", () => {
+  const policy = new StreamFallbackPolicy(1_000, 2);
+  assert.equal(policy.canStream(0), true);
+  assert.equal(policy.failure(0).disabled, false);
+  const second = policy.failure(10);
+  assert.equal(second.disabled, true);
+  assert.equal(second.disabledUntil, 1_010);
+  assert.equal(policy.canStream(100), false);
+  policy.success();
+  assert.equal(policy.canStream(100), true);
+});
+
+test("client recalls failed streams with retries", async () => {
+  let calls = 0;
+  const fetcher = (async (url: any, init: any) => {
+    if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    if (init.method === "DELETE") { calls++; return calls === 1 ? new Response("fail", { status: 500 }) : new Response(null, { status: 204 }); }
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  assert.equal(await client.recallStream(group, "stream-1"), true);
+  assert.equal(calls, 2);
 });
 
 test("client sends QQ tuwen cards", async () => {
