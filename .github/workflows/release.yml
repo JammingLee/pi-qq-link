@@ -39,6 +39,7 @@ jobs:
           node-version: 22.19.0
           registry-url: https://registry.npmjs.org
           cache: npm
+      - run: npm ci --ignore-scripts
       - name: Verify tag matches package version
         run: |
           TAG="${GITHUB_REF_NAME#v}"
