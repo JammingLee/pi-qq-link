@@ -243,7 +243,11 @@ async function updateCommand() {
   await ensureTessdata();
   const installedPackage = installPiPackage(version);
   const qqctl = writeQQctlWrapper(installedPackage);
-  if (existsSync(configPath)) { log("Keeping existing configuration"); run(qqctl, ["restart"]); }
+  if (existsSync(configPath)) {
+    log("Keeping existing configuration");
+    if (process.env.PI_QQ_SKIP_START === "1") log("Skipping daemon restart (PI_QQ_SKIP_START=1)");
+    else run(qqctl, ["restart"]);
+  }
   else { await configure(); run(qqctl, ["install"]); run(qqctl, ["start"]); }
   log(`Updated to ${version}`);
 }
