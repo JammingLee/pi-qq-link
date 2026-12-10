@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packArgs = ["pack", "--dry-run", "--json"];
-const result = process.env.npm_execpath
-  ? spawnSync(process.execPath, [process.env.npm_execpath, ...packArgs], { cwd: root, encoding: "utf8", windowsHide: true })
+const npmExecPath = process.env.npm_execpath && existsSync(process.env.npm_execpath) ? process.env.npm_execpath : "";
+const result = npmExecPath
+  ? spawnSync(process.execPath, [npmExecPath, ...packArgs], { cwd: root, encoding: "utf8", windowsHide: true })
   : process.platform === "win32"
     ? spawnSync(["npm.cmd", ...packArgs].map((value) => `"${value}"`).join(" "), { cwd: root, encoding: "utf8", shell: true, windowsHide: true })
     : spawnSync("npm", packArgs, { cwd: root, encoding: "utf8" });
