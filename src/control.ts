@@ -106,4 +106,4 @@ export async function daemonStatus() {
   };
 }
 
-export function daemonModuleUrl() { return pathToFileURL(join(PROJECT_DIR, "src", "daemon.ts")).href; }
+export function daemonModuleUrl() { const entry = existsSync(join(PROJECT_DIR, "dist", "daemon.js")) ? join(PROJECT_DIR, "dist", "daemon.js") : join(PROJECT_DIR, "src", "daemon.ts"); return pathToFileURL(entry).href; }

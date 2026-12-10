@@ -1,6 +1,6 @@
 {
   "name": "pi-qq-link",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Pi extension and one-command installer for QQ group and C2C messaging",
   "license": "MIT",
@@ -28,6 +28,7 @@
   },
   "files": [
     "src",
+    "dist",
     "daemon",
     "bin",
     "scripts",
@@ -40,13 +41,15 @@
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "test:e2e": "node scripts/e2e-smoke.mjs",
     "check": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
     "setup": "node scripts/install.mjs setup",
     "check:sensitive": "node scripts/check-sensitive.mjs",
     "check:package": "node scripts/check-package.mjs"
   },
   "pi": {
     "extensions": [
-      "./src/index.ts"
+      "./dist/index.js"
     ],
     "changelogPath": "./CHANGELOG.md"
   },

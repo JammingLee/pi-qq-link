@@ -15,7 +15,7 @@ const paths = files.map((file) => file.path);
 const forbidden = /(^|\/)(node_modules|test|tests|\.github|plans|docs|venv|tessdata|models|files|logs|backup)(\/|$)|(^|\/)(config|state|runtime|gateway|reminders|uploads)\.json$|\.tgz$|\.log$/;
 const failures = paths.filter((path) => forbidden.test(path));
 if (!paths.includes("config.example.json")) failures.push("missing config.example.json");
-for (const required of ["package.json", "src/index.ts", "bin/pi-qq-link", "bin/qqctl", "daemon/supervisor.mjs", "README.md", "LICENSE", "CHANGELOG.md"]) {
+for (const required of ["package.json", "src/index.ts", "dist/index.js", "bin/pi-qq-link", "bin/qqctl.mjs", "daemon/supervisor.mjs", "README.md", "LICENSE", "CHANGELOG.md"]) {
   if (!paths.includes(required)) failures.push(`missing ${required}`);
 }
 if (failures.length) {

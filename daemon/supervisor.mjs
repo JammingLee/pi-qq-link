@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,7 +9,7 @@ const logs = join(configDir, "logs");
 mkdirSync(logs, { recursive: true, mode: 0o700 });
 const daemonFd = openSync(join(logs, "daemon.log"), "a", 0o600);
 const piBin = process.env.PI_BIN || "pi";
-const entry = join(project, "src", "daemon.ts");
+const entry = existsSync(join(project, "dist", "daemon.js")) ? join(project, "dist", "daemon.js") : join(project, "src", "daemon.ts");
 let child;
 let stopping = false;
 let attempts = 0;

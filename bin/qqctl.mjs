@@ -1,0 +1,27 @@
+#!/usr/bin/env node
+import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { daemonStatus, installLaunchAgent, restartDaemon, setAutostart, startDaemon, stopDaemon, uninstallLaunchAgent } from "../dist/control.js";
+import { CONFIG_DIR } from "../dist/config.js";
+import { dependencyReport } from "../dist/dependencies.js";
+
+const [command = "status"] = process.argv.slice(2);
+try {
+  switch (command) {
+    case "start": console.log(await startDaemon()); break;
+    case "stop": console.log(await stopDaemon()); break;
+    case "restart": console.log(await restartDaemon()); break;
+    case "status": console.log(JSON.stringify(await daemonStatus(), null, 2)); break;
+    case "version": console.log(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version); break;
+    case "setup": {
+      const child = spawn(process.execPath, [new URL("../scripts/install.mjs", import.meta.url).pathname, "setup"], { stdio: "inherit", env: process.env });
+      child.on("exit", (code) => { process.exitCode = code || 0; });
+      break;
+    }
+    case "install": await setAutostart(true); console.log("LaunchAgent installed"); break;
+    case "uninstall": await stopDaemon(); await uninstallLaunchAgent(); console.log("LaunchAgent uninstalled"); break;
+    case "doctor": console.log(JSON.stringify({ daemon: await daemonStatus(), dependencies: dependencyReport() }, null, 2)); break;
+    case "logs": console.log(`${CONFIG_DIR}/logs`); break;
+    default: console.log("Usage: qqctl start|stop|restart|status|install|uninstall|setup|version|logs|doctor");
+  }
+} catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exit(1); }

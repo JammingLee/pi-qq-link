@@ -161,7 +161,7 @@ function writeQQctlWrapper(installedPackage) {
   const dir = join(configDir, "bin");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const wrapper = join(dir, "qqctl");
-  const qqctl = join(installedPackage, "bin", "qqctl");
+  const qqctl = join(installedPackage, "bin", "qqctl.mjs");
   writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" --experimental-strip-types "${qqctl}" "$@"\n`, { mode: 0o755 });
   chmodSync(wrapper, 0o755);
   return wrapper;
@@ -233,7 +233,7 @@ async function installCommand() {
 async function setupCommand() {
   const brew = ensureDependencies();
   await ensureTessdata();
-  log("Dependencies ready. Run npx --yes pi-qq-link@latest install to configure QQ.");
+  log("Dependencies ready. Run npx --yes pi-qq-link@latest -- install to configure QQ.");
   return brew;
 }
 
