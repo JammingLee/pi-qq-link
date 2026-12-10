@@ -16,7 +16,7 @@
 
 ## 语音/视频/OCR 不可用
 
-- 运行 `npx --yes pi-qq-link@latest --setup`。
+- 运行 `npx --yes --package=pi-qq-link@latest pi-qq-link -- --setup`。
 - 检查 `~/.pi/agent/qq/venv/bin/python`。
 - 检查 `~/.pi/agent/qq/tessdata/chi_sim.traineddata`。
 - 检查 `~/.cache/whisper/small.pt`。
