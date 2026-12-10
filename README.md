@@ -23,7 +23,7 @@
 要求：macOS、Node.js 22.19+、Pi、Git、Homebrew。
 
 ```bash
-npx --yes pi-qq-link@latest -- install
+npx --yes pi-qq-link@latest --install
 ```
 
 安装器会：
@@ -187,7 +187,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 ## 更新
 
 ```bash
-npx --yes pi-qq-link@latest -- update
+npx --yes pi-qq-link@latest --update
 ```
 
 更新会保留现有配置、重新检查依赖、安装最新 Pi 包并重启后台。
