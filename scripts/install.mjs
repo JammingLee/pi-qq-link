@@ -233,7 +233,7 @@ async function installCommand() {
 async function setupCommand() {
   const brew = ensureDependencies();
   await ensureTessdata();
-  log("Dependencies ready. Run npx --yes --package=pi-qq-link@latest pi-qq-link -- install to configure QQ.");
+  log("Dependencies ready. Run npx --yes --package=pi-qq-link@latest pi-qq-link to configure QQ.");
   return brew;
 }
 
@@ -269,7 +269,7 @@ function doctorCommand() {
 
 export async function main(argv = process.argv.slice(2)) {
   try {
-    const command = argv.includes("--update") ? "update" : argv.includes("--setup") ? "setup" : argv.includes("--doctor") ? "doctor" : argv.includes("--install") ? "install" : argv.includes("--version") ? "version" : argv.find((item) => !item.startsWith("-")) || "install";
+    const command = process.env.PI_QQ_COMMAND || (argv.includes("--update") ? "update" : argv.includes("--setup") ? "setup" : argv.includes("--doctor") ? "doctor" : argv.includes("--install") ? "install" : argv.includes("--version") ? "version" : argv.find((item) => !item.startsWith("-")) || "install");
     switch (command) {
       case "install": await installCommand(); break;
       case "update": await updateCommand(); break;

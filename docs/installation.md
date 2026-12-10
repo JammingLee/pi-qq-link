@@ -5,7 +5,7 @@
 要求：macOS、Node.js 22.19+、Pi、Git、Homebrew。
 
 ```bash
-npx --yes --package=pi-qq-link@latest pi-qq-link -- install
+npx --yes --package=pi-qq-link@latest pi-qq-link
 ```
 
 安装器会安装 Homebrew 依赖、创建 Python venv、下载 OCR 语言包和 Whisper 模型、安装 Pi 包、交互式写入配置、创建 `qqctl`、安装 LaunchAgent 并启动后台。
@@ -19,7 +19,7 @@ QQ_BOT_APP_ID='...' \
 QQ_BOT_APP_SECRET='...' \
 QQ_ALLOWED_USER_OPENIDS='["openid"]' \
 QQ_ALLOWED_GROUP_OPENIDS='["group"]' \
-npx --yes --package=pi-qq-link@latest pi-qq-link -- install --yes
+npx --yes --package=pi-qq-link@latest pi-qq-link --yes
 ```
 
 已有配置在 `--yes` 模式下默认保留。
@@ -33,7 +33,7 @@ pi install npm:pi-qq-link@1.0.0
 此方式不会安装 FFmpeg、Whisper、Tesseract 或 Python 依赖。可随后运行：
 
 ```bash
-npx --yes --package=pi-qq-link@latest pi-qq-link -- setup
+PI_QQ_COMMAND=setup npx --yes --package=pi-qq-link@latest pi-qq-link
 ```
 
 ## 从源码安装
