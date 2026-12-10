@@ -147,6 +147,8 @@ async function transcribeMedia(data: Buffer, ext: string, kind: "audio" | "video
 
 const OFFICE_SCRIPT = String.raw`
 import sys, zipfile, xml.etree.ElementTree as ET
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")
 path, kind = sys.argv[1], sys.argv[2]
 z = zipfile.ZipFile(path)
 def text_of(name):
