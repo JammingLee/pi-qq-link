@@ -233,7 +233,7 @@ async function installCommand() {
 async function setupCommand() {
   const brew = ensureDependencies();
   await ensureTessdata();
-  log("Dependencies ready. Run npx --yes --package=pi-qq-link@latest pi-qq-link -- --install to configure QQ.");
+  log("Dependencies ready. Run npx --yes --package=pi-qq-link@latest pi-qq-link -- install to configure QQ.");
   return brew;
 }
 

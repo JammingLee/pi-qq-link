@@ -3,7 +3,7 @@
 ## 推荐方式
 
 ```bash
-npx --yes --package=pi-qq-link@latest pi-qq-link -- --update
+npx --yes --package=pi-qq-link@latest pi-qq-link -- update
 ```
 
 更新流程：
