@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packArgs = ["pack", "--dry-run", "--json"];
-const npmExecPath = process.env.npm_execpath && existsSync(process.env.npm_execpath) ? process.env.npm_execpath : "";
-const result = npmExecPath
-  ? spawnSync(process.execPath, [npmExecPath, ...packArgs], { cwd: root, encoding: "utf8", windowsHide: true })
-  : process.platform === "win32"
-    ? spawnSync(["npm.cmd", ...packArgs].map((value) => `"${value}"`).join(" "), { cwd: root, encoding: "utf8", shell: true, windowsHide: true })
+const npmExecPath = process.platform !== "win32" && process.env.npm_execpath && existsSync(process.env.npm_execpath) ? process.env.npm_execpath : "";
+const result = process.platform === "win32"
+  ? spawnSync("npm.cmd", packArgs, { cwd: root, encoding: "utf8", shell: true, windowsHide: true })
+  : npmExecPath
+    ? spawnSync(process.execPath, [npmExecPath, ...packArgs], { cwd: root, encoding: "utf8" })
     : spawnSync("npm", packArgs, { cwd: root, encoding: "utf8" });
 if (result.status !== 0) {
   console.error(result.stderr || result.stdout);
