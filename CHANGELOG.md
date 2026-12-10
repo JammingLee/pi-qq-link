@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-10
+
+### Added
+
+- QQ group and C2C messaging over the official WebSocket API.
+- Persistent per-conversation Pi sessions, deduplication, queuing and reply checkpoints.
+- Markdown replies, single-chat streaming, typing indicators and skeleton status.
+- Inline keyboards for model, thinking level, session selection and quick actions.
+- Image vision input, Chinese OCR, speech recognition, video transcription and multi-frame analysis.
+- Image, video, voice and file sending with chunked upload support up to 200 MB.
+- Edge TTS voice replies.
+- One-time and recurring reminders with pause, resume, deadline and missed-run policies.
+- QQ forms with button selection, multi-select and text validation.
+- Global session search and bot message recall.
+- Per-user and per-group tool policies, global tool denylist and dangerous command confirmation.
+- Structured, redacted logs and an end-to-end smoke test command.
+- One-command installer with Homebrew, Python venv, OCR language data and Whisper model setup.
+
+### Changed
+
+- Package renamed to `pi-qq-link` for npm distribution.
+- Pi host dependency moved to `peerDependencies`.
+- Runtime dependency paths resolved through a shared dependency module.
+
+### Security
+
+- Secrets and runtime state are stored outside the repository with `0600` permissions.
+- Default configuration grants read-only file tools only.
+- Dangerous Bash commands require explicit confirmation by default.
+
+[Unreleased]: https://github.com/jamminglee/pi-qq-bridge/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/jamminglee/pi-qq-bridge/releases/tag/v1.0.0

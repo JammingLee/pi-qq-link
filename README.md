@@ -1,0 +1,266 @@
+# Pi QQ Link
+
+让本机 [Pi](https://pi.dev) 通过 **QQ 群聊（@机器人）和单聊** 收发消息的本地桥接。QQ 连接运行在独立后台守护进程中，不需要保持 Pi 终端打开。
+
+## 功能
+
+- 官方 Access Token + WebSocket，支持群 @ 消息、C2C 单聊、引用消息和按钮交互。
+- 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
+- Markdown 回复、单聊流式输出、输入中状态、骨架状态和快捷按钮。
+- 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析。
+- 图片、视频、语音、文件发送，支持最大 200 MB 分片上传。
+- Edge TTS 语音回复。
+- 一次性、每日、每周、每月和自定义周期任务，支持暂停、恢复、截止和错过策略。
+- QQ 表单：按钮单选、多选、文字格式校验和自定义超时。
+- 全局会话搜索、机器人消息撤回。
+- 用户/群工具白名单、全局禁用工具和危险 Bash 命令确认。
+- 结构化、脱敏日志和端到端冒烟测试。
+
+## 一条命令安装
+
+要求：macOS、Node.js 22.19+、Pi、Git、Homebrew。
+
+```bash
+npx --yes pi-qq-link@latest install
+```
+
+安装器会：
+
+1. 检查并安装 Homebrew 依赖：FFmpeg、Whisper、Tesseract、OpenCORE AMR。
+2. 创建 `~/.pi/agent/qq/venv` 并安装 `pilk`、`edge-tts`。
+3. 下载中文 OCR 语言包并预下载 Whisper `small` 模型。
+4. 安装 Pi 包 `pi-qq-link`。
+5. 交互式填写 AppID、AppSecret 和授权 OpenID。
+6. 写入 `~/.pi/agent/qq/config.json`，权限 `0600`。
+7. 创建 `~/.pi/agent/qq/bin/qqctl`。
+8. 安装 macOS LaunchAgent 并启动 QQ 后台。
+
+已有配置默认保留，不会覆盖。非交互环境可使用 `--yes` 和环境变量。
+
+## 高级安装
+
+只安装 Pi 扩展，不安装系统依赖：
+
+```bash
+pi install npm:pi-qq-link@1.0.0
+```
+
+从 Git Tag 安装：
+
+```bash
+pi install git:github.com/jamminglee/pi-qq-bridge@v1.0.0
+```
+
+从源码开发：
+
+```bash
+git clone https://github.com/jamminglee/pi-qq-bridge.git
+cd pi-qq-bridge
+npm install --ignore-scripts
+npm run check
+npm test
+```
+
+完整依赖安装：
+
+```bash
+node scripts/install.mjs setup
+```
+
+## QQ 开放平台配置
+
+1. 在 QQ 开放平台创建机器人，获取 AppID 和 AppSecret。
+2. 开通群聊和 C2C 消息权限。
+3. 订阅 `GROUP_AND_C2C_EVENT (1 << 25)`。
+4. 按钮交互订阅 `INTERACTION_CREATE`，桥接会自动请求 `INTERACTION (1 << 26)` intent。
+5. 群主动消息需要在群机器人资料卡中打开“机器人主动在群聊内发言”。
+6. 把授权用户和群 OpenID 写入白名单。
+
+未授权消息不会交给模型；本地 Pi 会显示 OpenID 和授权命令。
+
+## 配置
+
+配置文件：`~/.pi/agent/qq/config.json`，权限 `0600`。
+
+```json
+{
+  "appId": "YOUR_QQ_BOT_APP_ID",
+  "appSecret": "YOUR_QQ_BOT_APP_SECRET",
+  "sandbox": true,
+  "autoStart": true,
+  "allowedUserOpenids": [],
+  "allowedGroupOpenids": [],
+  "allowedTools": ["read", "grep", "find", "ls"],
+  "workspace": "/absolute/path/to/pi-qq-workspace",
+  "promptTimeoutSec": 300,
+  "progressNotifySec": 30,
+  "maxQueuedMessages": 5,
+  "maxReplyChunks": 4,
+  "replyFormat": "markdown",
+  "streamReplies": true,
+  "quickActions": false,
+  "userTools": {},
+  "groupTools": {},
+  "denyTools": [],
+  "dangerousConfirm": true
+}
+```
+
+环境变量优先于配置文件：
+
+```bash
+export QQ_BOT_APP_ID='...'
+export QQ_BOT_APP_SECRET='...'
+export QQ_ALLOWED_USER_OPENIDS='["openid1"]'
+export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
+```
+
+不要把 AppSecret 提交到 Git。
+
+## 安全说明
+
+默认只开放 `read/grep/find/ls`。`bash/edit/write`、联网工具和全局扩展会让远端用户诱导模型读取或修改工作区、执行命令。
+
+建议：
+
+- 只授权可信用户和群。
+- 使用 `userTools`、`groupTools` 按会话限制工具。
+- 使用 `denyTools` 全局禁用高风险工具。
+- 保持 `dangerousConfirm: true`。
+- 定期检查白名单和日志。
+- AppSecret 泄露后立即在 QQ 开放平台轮换。
+
+## QQ 聊天命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `/new` | 新建当前 Pi 会话 |
+| `/resume` | 每页 4 条单列显示历史会话，带上一页/下一页 |
+| `/resume page <页号>` | 翻到指定页 |
+| `/resume <编号>` | 恢复会话 |
+| `/search [关键词]` | 搜索历史会话；无参数列出最近会话 |
+| `/model` | 查看 / 切换模型 |
+| `/thinking` | 查看 / 切换思考强度 |
+| `/workspace` | 查看 / 切换工作区 |
+| `/status` | 查看后台、模型、上下文和生成状态 |
+| `/stop` | 停止当前生成 |
+| `/actions` | 显示继续、停止、新会话、状态按钮 |
+| `/form [邮箱\|手机号\|数字]` | 打开校验表单 |
+| `/remind` | 查看定时任务 |
+| `/remind <时间> <内容>` | 创建提醒 |
+| `/remind pause\|resume\|cancel <编号>` | 暂停、恢复或取消任务 |
+| `/recall [消息ID]` | 撤回机器人消息 |
+| `/config` | 查看或修改运行时配置，仅私聊 |
+| `/commands` | 查看完整命令 |
+| `/skills` | 查看继承的共享技能 |
+| `/logs [行数]` | 查看最近日志 |
+
+## Pi 终端命令
+
+```text
+/qq status
+/qq start
+/qq stop
+/qq restart
+/qq install
+/qq uninstall
+/qq logs
+/qq doctor
+/qq allow-user <user_openid>
+/qq deny-user <user_openid>
+/qq allow-group <group_openid>
+/qq deny-group <group_openid>
+/qq sandbox on|off
+/qq autostart on|off
+```
+
+终端管理脚本：
+
+```bash
+~/.pi/agent/qq/bin/qqctl status
+~/.pi/agent/qq/bin/qqctl doctor
+~/.pi/agent/qq/bin/qqctl restart
+```
+
+## 更新
+
+```bash
+npx --yes pi-qq-link@latest update
+```
+
+更新会保留现有配置、重新检查依赖、安装最新 Pi 包并重启后台。
+
+固定版本：
+
+```bash
+pi install npm:pi-qq-link@1.0.0
+```
+
+## 卸载
+
+```bash
+~/.pi/agent/qq/bin/qqctl uninstall
+pi remove npm:pi-qq-link
+```
+
+如需删除本地数据：
+
+```bash
+rm -rf ~/.pi/agent/qq
+```
+
+该命令会删除配置、凭证、会话映射、提醒、日志、venv 和 OCR 数据，请先备份。
+
+## 依赖
+
+一键安装器会管理以下依赖：
+
+- FFmpeg / FFprobe
+- OpenAI Whisper `small`
+- Tesseract + `chi_sim`
+- OpenCORE AMR
+- Python venv：`pilk`、`edge-tts`
+
+基础 QQ 文本连接不依赖这些工具；缺少媒体依赖时对应功能会降级或给出明确错误。
+
+## 客户端格式差异
+
+QQ Markdown 由客户端本地渲染。手机 QQ 通常支持加粗、斜体和图片；桌面 QQ 不同版本可能只显示纯文本或原始符号。桥接会转换不支持的语法，但无法控制客户端渲染能力。
+
+## 开发与验证
+
+```bash
+npm run check
+npm test
+npm run test:e2e
+node scripts/check-sensitive.mjs
+node scripts/check-package.mjs
+```
+
+CI 模式：
+
+```bash
+npm run test:e2e -- --ci
+```
+
+## 目录与日志
+
+```text
+~/.pi/agent/qq/
+├── config.json
+├── runtime.json
+├── state.json
+├── reminders.json
+├── gateway.json
+├── venv/
+├── tessdata/
+├── files/
+├── logs/
+└── bin/qqctl
+```
+
+Pi 会话保存在 `~/.pi/agent/sessions/`。
+
+## 许可证
+
+MIT，见 [LICENSE](LICENSE)。

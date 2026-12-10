@@ -1,0 +1,16 @@
+node_modules/
+*.log
+.env
+config.json
+state.json
+runtime.json
+gateway.json
+reminders.json
+uploads.json
+backup/
+files/
+venv/
+tessdata/
+models/
+.DS_Store
+*.tgz

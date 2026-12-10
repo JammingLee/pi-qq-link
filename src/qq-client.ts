@@ -1,0 +1,343 @@
+import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import { basename } from "node:path";
+import type { BridgeConfig } from "./config.ts";
+import { authorize, authorizeInteraction, parseInbound, parseInteraction, type QqInbound, type QqInteraction } from "./security.ts";
+import type { QqKeyboard } from "./interactions.ts";
+import { MAX_ATTACHMENT_BYTES } from "./attachments.ts";
+import { logEvent } from "./logger.ts";
+
+export type ClientEvents = {
+  status: [state: "connecting" | "ready" | "disconnected" | "error", detail?: string];
+  message: [msg: QqInbound];
+  interaction: [interaction: QqInteraction];
+  unknownUser: [openid: string, kind: string];
+};
+
+type Envelope = { op: number; s?: number; t?: string; id?: string; d?: any };
+const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
+  const timer = setTimeout(done, ms);
+  function done() { clearTimeout(timer); signal?.removeEventListener("abort", done); resolve(); }
+  signal?.addEventListener("abort", done, { once: true });
+});
+
+export class QqClient extends EventEmitter<ClientEvents> {
+  private sentMessages = new Map<string, string>();
+  private uploadJobs = new Map<string, { uploadId: string; blockSize: number; parts: any[]; completed: Set<number> }>();
+  private token = "";
+  private tokenPromise?: Promise<string>;;
+  private expiresAt = 0;
+  private socket?: WebSocket;
+  private heartbeat?: ReturnType<typeof setInterval>;
+  private stopped = true;
+  private attempt = 0;
+  private lastSeq = 0;
+  private sessionId = "";
+  private status: "connecting" | "ready" | "disconnected" | "error" = "disconnected";
+
+  readonly config: BridgeConfig;
+  private fetcher: typeof fetch;
+  constructor(config: BridgeConfig, fetcher: typeof fetch = fetch) { super(); this.config = config; this.fetcher = fetcher; }
+
+  get apiBase() { return this.config.sandbox ? "https://api.sgroup.qq.com" : "https://api.bot.qq.com"; }
+  get connected() { return this.status === "ready"; }
+
+  private setStatus(state: typeof this.status, detail?: string) { this.status = state; this.emit("status", state, detail); }
+
+  private getToken(signal?: AbortSignal): Promise<string> {
+    if (this.token && Date.now() < this.expiresAt - 60_000) return Promise.resolve(this.token);
+    if (this.tokenPromise) return this.tokenPromise;
+    this.tokenPromise = this.fetchToken(signal).finally(() => { this.tokenPromise = undefined; });
+    return this.tokenPromise;
+  }
+
+  private async fetchToken(signal?: AbortSignal): Promise<string> {
+    const response = await this.fetcher(`https://api.bot.qq.com/app/getAppAccessToken`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ appId: this.config.appId, clientSecret: this.config.appSecret }),
+      signal: signal ?? AbortSignal.timeout(15_000),
+    });
+    const data: any = await response.json();
+    if (!response.ok || !data.access_token || (data.code !== undefined && Number(data.code) !== 0)) {
+      throw new Error(`QQ token request failed (HTTP ${response.status}, code ${data.code ?? "none"})`);
+    }
+    this.token = String(data.access_token);
+    this.expiresAt = Date.now() + Number(data.expires_in || 7200) * 1000;
+    return this.token;
+  }
+
+  async start() {
+    if (!this.stopped) return;
+    this.stopped = false;
+    this.attempt = 0;
+    this.lastSeq = 0;
+    this.sessionId = "";
+    void this.loop();
+  }
+
+  private async loop() {
+    while (!this.stopped) {
+      try {
+        this.setStatus("connecting");
+        const token = await this.getToken();
+        if (this.stopped) return;
+        const gatewayResponse = await this.fetcher(`${this.apiBase}/gateway`, { headers: { Authorization: `QQBot ${token}` }, signal: AbortSignal.timeout(15_000) });
+        const gateway: any = await gatewayResponse.json();
+        if (!gatewayResponse.ok || !gateway.url) throw new Error(`QQ gateway failed (HTTP ${gatewayResponse.status}, code ${gateway.code ?? "none"})`);
+        await this.connect(gateway.url, token);
+        this.attempt = 0;
+      } catch (error) {
+        if (this.stopped) return;
+        this.setStatus("error", error instanceof Error ? error.message : String(error));
+      }
+      if (this.stopped) return;
+      await sleep(Math.min(60_000, 1000 * 2 ** this.attempt++) + Math.random() * 500);
+    }
+  }
+
+  private async connect(url: string, token: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const socket = new WebSocket(url);
+      this.socket = socket;
+      const finish = (error?: Error) => { if (!settled) { settled = true; if (error) reject(error); } };
+      const cleanup = () => { if (this.heartbeat) clearInterval(this.heartbeat); this.heartbeat = undefined; };
+      socket.addEventListener("message", (event) => {
+        try { this.handle(JSON.parse(String(event.data)), token, finish, () => socket.readyState === WebSocket.OPEN); }
+        catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
+      });
+      socket.addEventListener("error", () => finish(new Error("QQ WebSocket connection error")));
+      socket.addEventListener("close", (event) => {
+        cleanup();
+        const reason = event.reason ? `: ${event.reason.slice(0, 200)}` : "";
+        finish(new Error(`QQ WebSocket closed (${event.code})${reason}`));
+      });
+    });
+  }
+
+  private handle(data: Envelope, token: string, ready: (error?: Error) => void, send: () => boolean) {
+    if (typeof data.s === "number") this.lastSeq = Math.max(this.lastSeq, data.s);
+    if (data.op === 10) {
+      const interval = Number(data.d?.heartbeat_interval || 45_000);
+      if (this.heartbeat) clearInterval(this.heartbeat);
+      this.heartbeat = setInterval(() => { if (send()) this.socket?.send(JSON.stringify({ op: 1, d: this.lastSeq })); }, interval);
+      const resume = Boolean(this.sessionId);
+      this.socket?.send(JSON.stringify(resume ? { op: 6, d: {
+        token: `QQBot ${token}`, session_id: this.sessionId, seq: this.lastSeq,
+      } } : { op: 2, d: {
+        token: `QQBot ${token}`, intents: (1 << 25) | (1 << 26), shard: [0, 1], properties: { $os: process.platform, $browser: "pi-qq-bridge", $device: "pi" },
+      } }));
+    } else if (data.op === 0 && data.t === "READY") {
+      this.sessionId = String(data.d?.session_id || "");
+      this.attempt = 0;
+      this.setStatus("ready");
+    } else if (data.op === 0 && data.t === "INTERACTION_CREATE") {
+      const interaction = parseInteraction(data.t, data.d, data.id || "");
+      if (interaction) {
+        const reason = authorizeInteraction(interaction, this.config);
+        if (reason === "user_not_allowed") { void this.respondInteraction(interaction.id, 4).catch(() => {}); this.emit("unknownUser", interaction.authorOpenid, interaction.kind); }
+        else if (reason === "group_not_allowed") { void this.respondInteraction(interaction.id, 4).catch(() => {}); this.emit("unknownUser", interaction.conversationOpenid, "group"); }
+        else this.emit("interaction", interaction);
+      }
+    } else if (data.op === 0 && data.t) {
+      const msg = parseInbound(data.t, data.d, data.id || "");
+      if (msg) {
+        const reason = authorize(msg, this.config);
+        if (reason === "user_not_allowed") this.emit("unknownUser", msg.authorOpenid, msg.kind);
+        else if (reason === "group_not_allowed") this.emit("unknownUser", msg.conversationOpenid, "group");
+        else if (!reason) this.emit("message", msg);
+      }
+    } else if (data.op === 9) {
+      this.sessionId = "";
+      this.lastSeq = 0;
+      this.socket?.close(4008, "Invalid session");
+    }
+  }
+
+  async inputNotify(msg: QqInbound, seconds = 60, seq = 1): Promise<void> {
+    if (msg.kind !== "c2c") return;
+    const token = await this.getToken();
+    const response = await this.fetcher(`${this.apiBase}/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ msg_type: 6, input_notify: { input_type: 1, input_second: Math.min(60, Math.max(1, seconds)) }, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || (data.err_code !== undefined && Number(data.err_code) !== 0)) throw new Error(`QQ input notify failed (HTTP ${response.status}, code ${data.err_code ?? "none"})`);
+  }
+
+  async streamReply(msg: QqInbound, content: string, index: number, seq: number, streamMsgId?: string, state: 1 | 10 = 1): Promise<string> {
+    if (msg.kind !== "c2c") throw new Error("QQ 流式消息仅支持单聊");
+    const token = await this.getToken();
+    const response = await this.fetcher(`${this.apiBase}/v2/users/${encodeURIComponent(msg.conversationOpenid)}/stream_messages`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ input_mode: "replace", input_state: state, index, content_type: "markdown", content_raw: content, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}), ...(streamMsgId ? { stream_msg_id: streamMsgId } : {}) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || !data.id || (data.err_code !== undefined && Number(data.err_code) !== 0)) throw new Error(`QQ stream reply failed (HTTP ${response.status}, code ${data.err_code ?? "none"})`);
+    this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(data.id));
+    return String(data.id);
+  }
+
+  async reply(msg: QqInbound, text: string, seq: number, keyboard?: QqKeyboard, markdown = false): Promise<void> {
+    const token = await this.getToken();
+    const base = msg.kind === "group" ? `/v2/groups/${encodeURIComponent(msg.conversationOpenid)}/messages` : `/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`;
+    const source = msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : msg.interactionId ? { event_id: msg.interactionId } : {};
+    // Never automatically retry: a timeout may mean QQ already accepted the message.
+    const response = await this.fetcher(`${this.apiBase}${base}`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify(keyboard
+        ? { msg_type: 2, markdown: { content: markdown ? text : text.replace(/[\\`*_[\]<>]/g, "\\$&") }, ...source, keyboard }
+        : markdown
+          ? { msg_type: 2, markdown: { content: text }, ...source }
+          : { msg_type: 0, content: text, ...source }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || (data.err_code !== undefined && Number(data.err_code) !== 0)) {
+      throw new Error(`QQ reply failed (HTTP ${response.status}, code ${data.err_code ?? "none"})`);
+    }
+    if (data.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(data.id));
+  }
+
+  async recall(msg: QqInbound, messageId?: string): Promise<string> {
+    const id = messageId || this.sentMessages.get(`${msg.kind}:${msg.conversationOpenid}`);
+    if (!id) throw new Error("没有可撤回的机器人消息");
+    const token = await this.getToken();
+    const scope = msg.kind === "group" ? `groups/${encodeURIComponent(msg.conversationOpenid)}` : `users/${encodeURIComponent(msg.conversationOpenid)}`;
+    const response = await this.fetcher(`${this.apiBase}/v2/${scope}/messages/${encodeURIComponent(id)}`, { method: "DELETE", headers: { Authorization: `QQBot ${token}` }, signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`QQ 撤回失败（HTTP ${response.status}）`);
+    this.sentMessages.delete(`${msg.kind}:${msg.conversationOpenid}`);
+    return id;
+  }
+
+  async downloadAttachment(url: string): Promise<{ data: Buffer; contentType: string }> {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new Error("附件协议不受支持");
+    const token = await this.getToken();
+    const response = await this.fetcher(parsed.href, { headers: { Authorization: `QQBot ${token}` }, signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`附件下载失败（HTTP ${response.status}）`);
+    const length = Number(response.headers.get("content-length") || 0);
+    if (length > MAX_ATTACHMENT_BYTES) throw new Error("附件超过 10 MB 限制");
+    if (!response.body) {
+      const data = Buffer.from(await response.arrayBuffer());
+      if (data.length > MAX_ATTACHMENT_BYTES) throw new Error("附件超过 10 MB 限制");
+      return { data, contentType: response.headers.get("content-type") || "" };
+    }
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = []; let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_ATTACHMENT_BYTES) { await reader.cancel(); throw new Error("附件超过 10 MB 限制"); }
+      chunks.push(Buffer.from(value));
+    }
+    return { data: Buffer.concat(chunks), contentType: response.headers.get("content-type") || "" };
+  }
+
+  async sendMedia(msg: QqInbound, filePath: string, fileType: 1 | 2 | 3 | 4, seq: number): Promise<void> {
+    const info = await stat(filePath);
+    if (!info.isFile()) throw new Error("发送路径不是文件");
+    if (info.size > 200 * 1024 * 1024) throw new Error("文件超过 200 MB 硬限制");
+    const token = await this.getToken();
+    const scope = msg.kind === "group" ? `groups/${encodeURIComponent(msg.conversationOpenid)}` : `users/${encodeURIComponent(msg.conversationOpenid)}`;
+    const data = await readFile(filePath);
+    let fileInfo: string;
+    if (data.length > 5 * 1024 * 1024) fileInfo = await this.uploadChunked(token, scope, filePath, fileType, data);
+    else {
+      const upload = await this.fetcher(`${this.apiBase}/v2/${scope}/files`, {
+        method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ file_type: fileType, file_name: basename(filePath), file_data: data.toString("base64"), srv_send_msg: false }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const uploaded: any = await upload.json().catch(() => ({}));
+      if (!upload.ok || !uploaded.file_info || (uploaded.code !== undefined && Number(uploaded.code) !== 0)) throw new Error(`QQ 媒体上传失败（HTTP ${upload.status}，code ${uploaded.code ?? "none"}）`);
+      fileInfo = String(uploaded.file_info);
+    }
+    const response = await this.fetcher(`${this.apiBase}/v2/${scope}/messages`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ msg_type: 7, media: { file_info: fileInfo }, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const result: any = await response.json().catch(() => ({}));
+    if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) throw new Error(`QQ 媒体消息发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"})`);
+    if (result.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(result.id));
+  }
+
+  private async uploadChunked(token: string, scope: string, filePath: string, fileType: 1 | 2 | 3 | 4, data: Buffer): Promise<string> {
+    const md5 = (value: Buffer) => createHash("md5").update(value).digest("hex");
+    const jobKey = `${scope}:${fileType}:${basename(filePath)}:${data.length}:${md5(data)}`;
+    let job = this.uploadJobs.get(jobKey);
+    if (!job) {
+      const prepare = await this.fetcher(`${this.apiBase}/v2/${scope}/upload_prepare`, {
+        method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ file_type: fileType, file_size: String(data.length), file_name: basename(filePath), md5: md5(data), sha1: createHash("sha1").update(data).digest("hex"), md5_10m: md5(data.subarray(0, 10_002_432)) }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const prepared: any = await prepare.json().catch(() => ({}));
+      if (Number(prepared.code) === 40093002 || Number(prepared.err_code) === 40093002) throw new Error("QQ 今日上传配额已满，请明天再试");
+      if (!prepare.ok || !prepared.upload_id || !Array.isArray(prepared.parts)) throw new Error(`QQ 分片预上传失败（HTTP ${prepare.status}，code ${prepared.code ?? "none"}）`);
+      job = { uploadId: String(prepared.upload_id), blockSize: Number(prepared.block_size), parts: prepared.parts, completed: new Set() };
+      this.uploadJobs.set(jobKey, job);
+      logEvent("media.chunk_prepared", { file_name: basename(filePath), size: data.length, parts: prepared.parts.length });
+    }
+    for (const part of job.parts) {
+      if (job.completed.has(Number(part.index))) continue;
+      const start = (Number(part.index) - 1) * job.blockSize;
+      const chunk = data.subarray(start, start + Number(part.block_size));
+      let finish: Response | undefined;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const put = await this.fetcher(String(part.presigned_url), { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: new Uint8Array(chunk), signal: AbortSignal.timeout(120_000) });
+        if (!put.ok) throw new Error(`QQ 分片 ${part.index} 上传失败（HTTP ${put.status}）`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        finish = await this.fetcher(`${this.apiBase}/v2/${scope}/upload_part_finish`, {
+          method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({ upload_id: job.uploadId, part_index: Number(part.index), block_size: String(chunk.length), md5: md5(chunk) }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        if (finish.ok) break;
+        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      }
+      if (!finish?.ok) throw new Error(`QQ 分片 ${part.index} 确认失败（HTTP ${finish?.status ?? "unknown"}）：${finish ? await finish.text() : ""}`);
+      logEvent("media.chunk_done", { file_name: basename(filePath), part: part.index, size: chunk.length, completed: job.completed.size, total: job.parts.length });
+      job.completed.add(Number(part.index));
+    }
+    const merge = await this.fetcher(`${this.apiBase}/v2/${scope}/files`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ file_type: fileType, file_name: basename(filePath), upload_id: job.uploadId, srv_send_msg: false }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const merged: any = await merge.json().catch(() => ({}));
+    if (Number(merged.code) === 40093002 || Number(merged.err_code) === 40093002) throw new Error("QQ 今日上传配额已满，请明天再试");
+    if (!merge.ok || !merged.file_info) throw new Error(`QQ 分片合并失败（HTTP ${merge.status}，code ${merged.code ?? "none"}）`);
+    logEvent("media.chunk_merged", { file_name: basename(filePath), size: data.length });
+    this.uploadJobs.delete(jobKey);
+    return String(merged.file_info);
+  }
+
+  async sendFile(msg: QqInbound, filePath: string, seq: number): Promise<void> {
+    return this.sendMedia(msg, filePath, 4, seq);
+  }
+
+  async respondInteraction(interactionId: string, code = 0): Promise<void> {
+    const token = await this.getToken();
+    const response = await this.fetcher(`${this.apiBase}/interactions/${encodeURIComponent(interactionId)}`, {
+      method: "PUT", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ code }), signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) throw new Error(`QQ interaction response failed (HTTP ${response.status})`);
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    this.heartbeat = undefined;
+    this.socket?.close(1000, "Pi shutting down");
+    this.socket = undefined;
+    this.token = "";
+    this.setStatus("disconnected");
+  }
+}

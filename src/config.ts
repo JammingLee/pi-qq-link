@@ -1,0 +1,144 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+
+export type BridgeConfig = {
+  appId: string;
+  appSecret: string;
+  sandbox: boolean;
+  autoStart: boolean;
+  allowedUserOpenids: string[];
+  allowedGroupOpenids: string[];
+  allowedTools: string[];
+  workspace: string;
+  promptTimeoutSec: number;
+  progressNotifySec: number;
+  maxQueuedMessages: number;
+  maxReplyChunks: number;
+  replyFormat: "markdown" | "text";
+  streamReplies: boolean;
+  quickActions: boolean;
+  userTools: Record<string, string[]>;
+  groupTools: Record<string, string[]>;
+  denyTools: string[];
+  dangerousConfirm: boolean;
+};
+
+export const CONFIG_DIR = process.env.PI_QQ_CONFIG_DIR || join(homedir(), ".pi", "agent", "qq");
+export const CONFIG_PATH = join(CONFIG_DIR, "config.json");
+export const STATE_PATH = join(CONFIG_DIR, "state.json");
+export const RUNTIME_PATH = join(CONFIG_DIR, "runtime.json");
+export const DEFAULT_WORKSPACE = process.env.PI_QQ_WORKSPACE || join(homedir(), "pi-qq-workspace");
+export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
+
+const defaults: BridgeConfig = {
+  appId: "", appSecret: "", sandbox: true, autoStart: true,
+  allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
+  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 30, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true,
+};
+
+function list(value: unknown): string[] {
+  const raw = Array.isArray(value) ? value : typeof value === "string" ? JSON.parse(value) : [];
+  if (!Array.isArray(raw) || raw.some((v) => typeof v !== "string")) throw new Error("QQ whitelist must be a JSON string array");
+  return [...new Set(raw.map((v) => v.trim()).filter(Boolean))];
+}
+
+function objectListMap(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const output: Record<string, string[]> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    try { output[key] = list(raw); } catch {}
+  }
+  return output;
+}
+
+function num(value: unknown, fallback: number, min: number, max: number) {
+  const n = Number(value ?? fallback);
+  if (!Number.isFinite(n) || n < min || n > max) throw new Error(`Invalid QQ numeric setting (expected ${min}-${max})`);
+  return n;
+}
+
+export type RuntimeState = { version: 1; config: Partial<Omit<BridgeConfig, "appId" | "appSecret" | "sandbox" | "autoStart">>; workspaces: Record<string, string> };
+const runtimeDefaults: RuntimeState = { version: 1, config: {}, workspaces: {} };
+
+export function readRuntimeState(): RuntimeState {
+  try { const value = existsSync(RUNTIME_PATH) ? JSON.parse(readFileSync(RUNTIME_PATH, "utf8")) : runtimeDefaults; return { ...runtimeDefaults, ...value, config: value.config || {}, workspaces: value.workspaces || {} }; }
+  catch { return { ...runtimeDefaults, config: {}, workspaces: {} }; }
+}
+
+export function writeRuntimeState(value: RuntimeState) {
+  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  const temp = `${RUNTIME_PATH}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(temp, 0o600); renameSync(temp, RUNTIME_PATH);
+}
+
+export function loadConfig(): BridgeConfig | null {
+  let disk: Record<string, unknown> = {};
+  if (existsSync(CONFIG_PATH)) {
+    try { disk = JSON.parse(readFileSync(CONFIG_PATH, "utf8")); }
+    catch { throw new Error(`Invalid JSON in ${CONFIG_PATH}`); }
+  }
+  const appId = String(process.env.QQ_BOT_APP_ID || disk.appId || "").trim();
+  const appSecret = String(process.env.QQ_BOT_APP_SECRET || disk.appSecret || "").trim();
+  if (!appId && !appSecret && !existsSync(CONFIG_PATH)) return null;
+  if (!appId || !appSecret) throw new Error("QQ AppID/AppSecret missing; configure ~/.pi/agent/qq/config.json or QQ_BOT_APP_ID/QQ_BOT_APP_SECRET");
+  const config: BridgeConfig = {
+    appId, appSecret,
+    sandbox: disk.sandbox !== false,
+    autoStart: disk.autoStart !== false,
+    allowedUserOpenids: list(disk.allowedUserOpenids ?? process.env.QQ_ALLOWED_USER_OPENIDS ?? []),
+    allowedGroupOpenids: list(disk.allowedGroupOpenids ?? process.env.QQ_ALLOWED_GROUP_OPENIDS ?? []),
+    allowedTools: list(disk.allowedTools ?? READ_ONLY_TOOLS),
+    workspace: String(disk.workspace || DEFAULT_WORKSPACE),
+    promptTimeoutSec: num(disk.promptTimeoutSec, 300, 10, 3600),
+    progressNotifySec: num(disk.progressNotifySec, 30, 0, 3600),
+    maxQueuedMessages: num(disk.maxQueuedMessages, 5, 1, 20),
+    maxReplyChunks: num(disk.maxReplyChunks, 4, 1, 5),
+    replyFormat: disk.replyFormat === "text" ? "text" : "markdown",
+    streamReplies: disk.streamReplies !== false,
+    quickActions: disk.quickActions === true,
+    userTools: objectListMap(disk.userTools),
+    groupTools: objectListMap(disk.groupTools),
+    denyTools: list(disk.denyTools || []),
+    dangerousConfirm: disk.dangerousConfirm !== false,
+  };
+  const runtime = readRuntimeState().config;
+  if (runtime.allowedUserOpenids) config.allowedUserOpenids = list(runtime.allowedUserOpenids);
+  if (runtime.allowedGroupOpenids) config.allowedGroupOpenids = list(runtime.allowedGroupOpenids);
+  if (runtime.allowedTools) config.allowedTools = list(runtime.allowedTools);
+  if (runtime.workspace) config.workspace = String(runtime.workspace);
+  if (runtime.promptTimeoutSec !== undefined) config.promptTimeoutSec = num(runtime.promptTimeoutSec, 300, 10, 3600);
+  if (runtime.progressNotifySec !== undefined) config.progressNotifySec = num(runtime.progressNotifySec, 30, 0, 3600);
+  if (runtime.maxQueuedMessages !== undefined) config.maxQueuedMessages = num(runtime.maxQueuedMessages, 5, 1, 20);
+  if (runtime.maxReplyChunks !== undefined) config.maxReplyChunks = num(runtime.maxReplyChunks, 4, 1, 5);
+  if (runtime.replyFormat !== undefined) config.replyFormat = runtime.replyFormat === "text" ? "text" : "markdown";
+  if (runtime.streamReplies !== undefined) config.streamReplies = runtime.streamReplies !== false;
+  if (runtime.quickActions !== undefined) config.quickActions = runtime.quickActions === true;
+  if (runtime.userTools) config.userTools = objectListMap(runtime.userTools);
+  if (runtime.groupTools) config.groupTools = objectListMap(runtime.groupTools);
+  if (runtime.denyTools) config.denyTools = list(runtime.denyTools);
+  if (runtime.dangerousConfirm !== undefined) config.dangerousConfirm = runtime.dangerousConfirm !== false;
+  return config;
+}
+
+export function saveConfig(config: BridgeConfig) {
+  mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  const temp = `${CONFIG_PATH}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify({ ...config, appSecret: process.env.QQ_BOT_APP_SECRET ? undefined : config.appSecret }, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, CONFIG_PATH);
+}
+
+export function readState<T>(fallback: T): T {
+  try { return existsSync(STATE_PATH) ? JSON.parse(readFileSync(STATE_PATH, "utf8")) : fallback; }
+  catch { return fallback; }
+}
+
+export function writeState(state: unknown) {
+  mkdirSync(dirname(STATE_PATH), { recursive: true, mode: 0o700 });
+  const temp = `${STATE_PATH}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
+  renameSync(temp, STATE_PATH);
+  chmodSync(STATE_PATH, 0o600);
+}

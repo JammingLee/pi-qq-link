@@ -1,0 +1,29 @@
+name: Configuration help
+about: Ask for help with installation or configuration
+title: ""
+labels: [question]
+assignees: []
+
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to configure?
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried?
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: macOS, Node.js, Pi, pi-qq-link
+    validations:
+      required: true
+  - type: textarea
+    id: redacted
+    attributes:
+      label: Redacted configuration and logs
+      description: Never include AppSecret, tokens, OpenIDs or private messages.

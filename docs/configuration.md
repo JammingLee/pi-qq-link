@@ -1,0 +1,62 @@
+# 配置
+
+配置文件位于 `~/.pi/agent/qq/config.json`，权限应为 `0600`。环境变量优先于文件配置。
+
+## 必需项
+
+- `appId`：QQ 机器人 AppID。
+- `appSecret`：QQ 机器人 AppSecret。
+- `allowedUserOpenids`：授权用户 OpenID 数组。
+- `allowedGroupOpenids`：授权群 OpenID 数组。
+
+## 权限与安全
+
+- `allowedTools`：全局工具白名单，默认只读文件工具。
+- `userTools`：用户 OpenID 到工具数组的映射。
+- `groupTools`：群 OpenID 到工具数组的映射。
+- `denyTools`：全局禁用工具。
+- `dangerousConfirm`：危险 Bash 命令是否要求用户确认，默认 `true`。
+
+通配符示例：
+
+```json
+{
+  "userTools": {
+    "USER_OPENID": ["*"]
+  },
+  "groupTools": {
+    "GROUP_OPENID": ["read", "grep", "find", "ls", "qq_ask"]
+  }
+}
+```
+
+## 运行行为
+
+- `sandbox`：是否使用 QQ 沙箱环境。
+- `autoStart`：是否安装登录自启动。
+- `workspace`：Pi 工作区绝对路径。
+- `promptTimeoutSec`：单次生成超时。
+- `progressNotifySec`：长任务文字进度提醒间隔。
+- `maxQueuedMessages`：每会话排队上限。
+- `maxReplyChunks`：单次回复最大分片数。
+- `replyFormat`：`markdown` 或 `text`。
+- `streamReplies`：单聊流式回复。
+- `quickActions`：是否每次回复显示快捷按钮，默认 `false`。
+
+## 运行时覆盖
+
+私聊可使用 `/config` 查看和修改。运行时覆盖保存在 `~/.pi/agent/qq/runtime.json`，不会改写 `config.json`。
+
+```text
+/config replyFormat text
+/config streamReplies false
+/config quickActions true
+/config userTools {"USER_OPENID":["read"]}
+/config clear all
+```
+
+## 凭证保护
+
+- 不要把 `config.json`、`runtime.json`、日志或会话文件提交到 Git。
+- AppSecret 只保存在本地或环境变量中。
+- 泄露后立即在 QQ 开放平台轮换。

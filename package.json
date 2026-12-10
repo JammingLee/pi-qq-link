@@ -1,0 +1,60 @@
+{
+  "name": "pi-qq-link",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Pi extension and one-command installer for QQ group and C2C messaging",
+  "license": "MIT",
+  "author": "Pi QQ Bridge contributors",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "qq",
+    "chatbot",
+    "websocket"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jamminglee/pi-qq-bridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jamminglee/pi-qq-bridge/issues"
+  },
+  "homepage": "https://github.com/jamminglee/pi-qq-bridge#readme",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "pi-qq-link": "./bin/pi-qq-link"
+  },
+  "files": [
+    "src",
+    "daemon",
+    "bin",
+    "scripts",
+    "config.example.json",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test:e2e": "node scripts/e2e-smoke.mjs",
+    "check": "tsc --noEmit",
+    "setup": "node scripts/install.mjs setup",
+    "check:sensitive": "node scripts/check-sensitive.mjs",
+    "check:package": "node scripts/check-package.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "changelogPath": "./CHANGELOG.md"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "24.3.0",
+    "typescript": "5.9.3"
+  }
+}

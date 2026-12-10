@@ -1,0 +1,32 @@
+name: Bug report
+about: Report a reproducible problem
+title: ""
+labels: [bug]
+assignees: []
+
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Include expected and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: macOS, Node.js, Pi, pi-qq-link, QQ client platform
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs
+      description: Remove AppSecret, tokens, OpenIDs and private message content.
