@@ -14,12 +14,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/jamminglee/pi-qq-bridge.git"
+    "url": "git+https://github.com/JammingLee/pi-qq-link.git"
   },
   "bugs": {
-    "url": "https://github.com/jamminglee/pi-qq-bridge/issues"
+    "url": "https://github.com/JammingLee/pi-qq-link/issues"
   },
-  "homepage": "https://github.com/jamminglee/pi-qq-bridge#readme",
+  "homepage": "https://github.com/JammingLee/pi-qq-link#readme",
   "engines": {
     "node": ">=22.19.0"
   },

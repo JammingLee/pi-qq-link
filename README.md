@@ -1,5 +1,7 @@
 # Pi QQ Link
 
+> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。
+
 让本机 [Pi](https://pi.dev) 通过 **QQ 群聊（@机器人）和单聊** 收发消息的本地桥接。QQ 连接运行在独立后台守护进程中，不需要保持 Pi 终端打开。
 
 ## 功能
@@ -48,14 +50,14 @@ pi install npm:pi-qq-link@1.0.0
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/jamminglee/pi-qq-bridge@v1.0.0
+pi install git:github.com/JammingLee/pi-qq-link@v1.0.0
 ```
 
 从源码开发：
 
 ```bash
-git clone https://github.com/jamminglee/pi-qq-bridge.git
-cd pi-qq-bridge
+git clone https://github.com/JammingLee/pi-qq-link.git
+cd pi-qq-link
 npm install --ignore-scripts
 npm run check
 npm test

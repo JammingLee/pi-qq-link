@@ -35,5 +35,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/jamminglee/pi-qq-bridge/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/jamminglee/pi-qq-bridge/releases/tag/v1.0.0
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.0.0

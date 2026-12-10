@@ -7,8 +7,8 @@ Thanks for contributing to Pi QQ Bridge.
 Requirements: macOS, Node.js 22.19+, Pi, Git and Homebrew.
 
 ```bash
-git clone https://github.com/jamminglee/pi-qq-bridge.git
-cd pi-qq-bridge
+git clone https://github.com/JammingLee/pi-qq-link.git
+cd pi-qq-link
 npm install --ignore-scripts
 npm run check
 npm test

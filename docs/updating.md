@@ -23,7 +23,7 @@ pi install npm:pi-qq-link@1.0.0
 Git Tag：
 
 ```bash
-pi install git:github.com/jamminglee/pi-qq-bridge@v1.0.0
+pi install git:github.com/JammingLee/pi-qq-link@v1.0.0
 ```
 
 Pi 对 Git Tag 和精确 npm 版本使用固定引用。升级时需要显式安装新版本。

@@ -4,7 +4,7 @@
 
 Please report security issues privately through GitHub Security Advisories:
 
-https://github.com/jamminglee/pi-qq-bridge/security/advisories/new
+https://github.com/JammingLee/pi-qq-link/security/advisories/new
 
 Do not open a public issue containing credentials, tokens, OpenIDs, private messages or exploit details.
 

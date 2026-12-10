@@ -39,8 +39,8 @@ npx --yes pi-qq-link@latest setup
 ## 从源码安装
 
 ```bash
-git clone https://github.com/jamminglee/pi-qq-bridge.git
-cd pi-qq-bridge
+git clone https://github.com/JammingLee/pi-qq-link.git
+cd pi-qq-link
 npm install --ignore-scripts
 node scripts/install.mjs setup
 PI_QQ_PACKAGE_SOURCE="$PWD" node scripts/install.mjs install

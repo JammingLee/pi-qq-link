@@ -126,7 +126,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
       this.socket?.send(JSON.stringify(resume ? { op: 6, d: {
         token: `QQBot ${token}`, session_id: this.sessionId, seq: this.lastSeq,
       } } : { op: 2, d: {
-        token: `QQBot ${token}`, intents: (1 << 25) | (1 << 26), shard: [0, 1], properties: { $os: process.platform, $browser: "pi-qq-bridge", $device: "pi" },
+        token: `QQBot ${token}`, intents: (1 << 25) | (1 << 26), shard: [0, 1], properties: { $os: process.platform, $browser: "pi-qq-link", $device: "pi" },
       } }));
     } else if (data.op === 0 && data.t === "READY") {
       this.sessionId = String(data.d?.session_id || "");
