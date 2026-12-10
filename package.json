@@ -24,7 +24,7 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "pi-qq-link": "./bin/pi-qq-link"
+    "pi-qq-link": "bin/pi-qq-link"
   },
   "files": [
     "src",
