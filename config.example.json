@@ -25,7 +25,7 @@
   "scenes": {
     "c2c": {
       "streamReplies": true,
-      "replyLayout": "auto",
+      "replyLayout": "markdown",
       "progressNotifySec": 60,
       "maxReplyChunks": 3,
       "quickActions": false

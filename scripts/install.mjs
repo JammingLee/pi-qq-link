@@ -285,7 +285,7 @@ async function configure() {
     verifyMarkdownImages: true,
     allowMentionAll: false,
     scenes: {
-      c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+      c2c: { streamReplies: true, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
       group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
     },
   };

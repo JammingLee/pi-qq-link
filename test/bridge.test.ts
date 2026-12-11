@@ -223,6 +223,8 @@ test("stable reply profile is the default", () => {
   writeFileSync(CONFIG_PATH, JSON.stringify({ appId: "test", appSecret: "secret" }));
   const loaded = loadConfig()!;
   assert.equal(loaded.streamReplies, true);
+  assert.equal(loaded.scenes.c2c.replyLayout, "markdown");
+  assert.equal(loaded.scenes.group.maxReplyChunks, 2);
   assert.equal(loaded.replyFormat, "markdown");
   assert.equal(loaded.progressNotifySec, 60);
   assert.equal(loaded.maxReplyChunks, 3);

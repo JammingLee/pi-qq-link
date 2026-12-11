@@ -43,7 +43,7 @@ const defaults: BridgeConfig = {
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
   workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
   scenes: {
-    c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+    c2c: { streamReplies: true, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
     group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
   },
 };
@@ -133,7 +133,7 @@ export function loadConfig(): BridgeConfig | null {
     verifyMarkdownImages: disk.verifyMarkdownImages !== false,
     allowMentionAll: disk.allowMentionAll === true,
     scenes: {
-      c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+      c2c: { streamReplies: true, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
       group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
     },
   };
@@ -146,7 +146,7 @@ export function loadConfig(): BridgeConfig | null {
   };
   const diskScenes = disk.scenes && typeof disk.scenes === "object" ? disk.scenes as Record<string, unknown> : {};
   config.scenes = {
-    c2c: sceneSettings(diskScenes.c2c, baseScene),
+    c2c: sceneSettings(diskScenes.c2c, { ...baseScene, replyLayout: "markdown" }),
     group: sceneSettings(diskScenes.group, { ...baseScene, streamReplies: false, replyLayout: "desktop", maxReplyChunks: 2, quickActions: false }),
   };
   const runtime = readRuntimeState().config;
