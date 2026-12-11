@@ -582,7 +582,7 @@ export class ConversationManager {
     } finally { if (timer) clearTimeout(timer); }
   }
 
-  enqueue(msg: QqInbound, run: (text: string, session: AgentSession | null, saved?: string[], images?: PromptImage[]) => Promise<void>, onError: (message: string) => Promise<void>): "queued" | "duplicate" | "busy" | "disposed" {
+  enqueue(msg: QqInbound, run: (text: string, session: AgentSession | null, saved?: string[], images?: PromptImage[]) => Promise<void>, onError: (message: string) => Promise<void>, onSettled?: (ok: boolean) => void): "queued" | "duplicate" | "busy" | "disposed" {
     if (this.disposed) return "disposed";
     const key = sessionKey(msg);
     if ((this.pendingByKey.get(key) || 0) >= this.config.maxQueuedMessages) return "busy";
@@ -590,9 +590,10 @@ export class ConversationManager {
     const previous = this.queues.get(key) || Promise.resolve();
     const next = previous.catch(() => {}).then(async () => {
       this.pendingByKey.set(key, Math.max(0, (this.pendingByKey.get(key) || 1) - 1));
-      if (this.disposed) return;
-      if (!this.dedupe.claim(msg)) return;
+      let ok = false;
       try {
+        if (this.disposed) return;
+        if (!this.dedupe.claim(msg)) return;
         const saved = this.dedupe.resumeAnswer(msg);
         if (saved) await run("", null as unknown as AgentSession, saved);
         else {
@@ -604,12 +605,15 @@ export class ConversationManager {
           await run(sanitizePrompt(prepared.text), session, undefined, supportsImages ? prepared.images : []);
         }
         this.dedupe.markDone(msg);
+        ok = true;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (this.stopping.delete(key)) { this.dedupe.markDone(msg); return; }
         if (this.dedupe.hasAnswer(msg)) this.dedupe.markDeliveryFailed(msg, message);
         else this.dedupe.update(msg, "failed");
         await onError(`处理失败：${message}`);
+      } finally {
+        onSettled?.(ok);
       }
     });
     this.queues.set(key, next);

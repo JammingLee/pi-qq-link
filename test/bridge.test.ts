@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { BridgeConfig } from "../src/config.ts";
 const testRoot = mkdtempSync(join(tmpdir(), "pi-qq-all-"));
 process.env.PI_QQ_CONFIG_DIR = join(testRoot, "config");
@@ -257,13 +257,14 @@ test("command buttons are single-use, session-bound and survive restarts", () =>
 });
 
 test("resume browser paginates four sessions with single-column buttons and navigation", async () => {
-  const infos = Array.from({ length: 12 }, (_, index) => ({ modified: new Date(2026, 11, 9, 17, index), messageCount: index + 1, firstMessage: `会话摘要 ${index + 1}` }));
+  const infos = Array.from({ length: 12 }, (_, index) => ({ modified: new Date(2026, 11, 9, 17, index), messageCount: index + 1, firstMessage: `会话摘要 ${index + 1}`, name: index === 0 ? "天气推送" : undefined }));
   const manager = { listResumeChoices: async () => infos } as unknown as InstanceType<typeof ConversationManager>;
   const sent: Array<{ text: string; keyboard: any }> = [];
   const client = { reply: async (_msg: unknown, text: string, _seq: unknown, keyboard: any) => { sent.push({ text, keyboard }); } } as unknown as InstanceType<typeof QqClient>;
   const buttons = new CommandButtons();
   assert.equal(await handleSlashCommand("resume", config, c2c, client, manager, buttons), null);
   assert.match(sent[0].text, /1\/3 页/);
+  assert.match(sent[0].text, /天气推送/);
   assert.match(sent[0].text, /4\. 12-09 17:03/);
   assert.doesNotMatch(sent[0].text, /5\. 12-09/);
   assert.equal(sent[0].keyboard.content.rows.length, 5);
@@ -414,6 +415,30 @@ test("reminder scheduler persists, lists, cancels and runs due tasks", async () 
   const next = recurringScheduler.list(c2c).find((item) => item.id === recurring.id);
   assert.ok(next);
   assert.equal(next.at - recurring.at, 24 * 60 * 60_000);
+});
+
+test("failed reminders back off and remain retryable", async () => {
+  let calls = 0;
+  const scheduler = new ReminderScheduler(async () => {
+    calls++;
+    if (calls === 1) throw new Error("temporary failure");
+  });
+  const reminder = scheduler.add({ kind: "c2c", conversationOpenid: "u1", authorOpenid: "u1", text: "失败重试测试", at: Date.now() + 20 });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await scheduler.runDue();
+  const pending = scheduler.list(c2c).find((item) => item.id === reminder.id);
+  assert.ok(pending);
+  assert.equal(pending.attempts, 1);
+  assert.ok(pending.retryAt && pending.retryAt > Date.now());
+  await scheduler.runDue();
+  assert.equal(calls, 1);
+  const file = join(dirname(CONFIG_PATH), "reminders.json");
+  const items = JSON.parse(readFileSync(file, "utf8"));
+  items.find((item: any) => item.id === reminder.id).retryAt = Date.now() - 1;
+  writeFileSync(file, JSON.stringify(items));
+  await scheduler.runDue();
+  assert.equal(calls, 2);
+  assert.equal(scheduler.list(c2c).some((item) => item.id === reminder.id), false);
 });
 
 test("form metadata persists across bridge restarts", () => {

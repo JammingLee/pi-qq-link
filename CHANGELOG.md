@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.5] - 2026-12-11
+
+### Fixed
+
+- `/resume` now displays custom session names created by `/name` before falling back to the first-message summary.
+
 ## [1.4.4] - 2026-12-11
 
 ### Changed
@@ -277,7 +283,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.4.4...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.4.5...HEAD
+[1.4.5]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.5
 [1.4.4]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.4
 [1.4.3]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.3
 [1.4.2]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.2

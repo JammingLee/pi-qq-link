@@ -35,16 +35,17 @@ function formatSessionTime(date: Date) {
 
 async function showResumePage(requestedPage: number, msg: QqInbound, client: QqClient, manager: ConversationManager, buttons?: CommandButtons): Promise<string | null> {
   const infos = await manager.listResumeChoices(msg);
+  const titleFor = (info: typeof infos[number]) => info.name?.trim() || summarizeSessionMessage(info.firstMessage).slice(0, 100);
   if (!infos.length) return "当前工作区暂无历史会话。";
   if (!buttons) {
-    return ["最近会话：", ...infos.map((info, index) => `会话 ${index + 1}｜${formatSessionTime(info.modified)}｜${info.messageCount} 条消息\n摘要：${summarizeSessionMessage(info.firstMessage).slice(0, 100)}`), "发送 /resume 编号恢复（15 分钟内有效）。"].join("\n");
+    return ["最近会话：", ...infos.map((info, index) => `会话 ${index + 1}｜${formatSessionTime(info.modified)}｜${info.messageCount} 条消息\n${info.name?.trim() || `摘要：${titleFor(info)}`}`), "发送 /resume 编号恢复（15 分钟内有效）。"].join("\n");
   }
   const totalPages = Math.ceil(infos.length / RESUME_PAGE_SIZE);
   const page = Math.min(totalPages, Math.max(1, Number.isFinite(requestedPage) ? Math.floor(requestedPage) : 1));
   const start = (page - 1) * RESUME_PAGE_SIZE;
   const entries = infos.slice(start, start + RESUME_PAGE_SIZE);
-  const text = [`**最近会话（${page}/${totalPages} 页）**`, ...entries.map((info, index) => `${start + index + 1}. ${formatSessionTime(info.modified)}｜${info.messageCount} 条消息\n${summarizeSessionMessage(info.firstMessage).slice(0, 100)}`), page < totalPages ? `发送 /resume page ${page + 1} 查看下一页。` : page > 1 ? "发送 /resume page 1 返回第一页。" : "点击按钮恢复，或发送 /resume 编号。"].join("\n");
-  const rows = entries.map((info, index) => [buttons.issue(sessionKey(msg), "resume", String(start + index + 1), `${start + index + 1}·${summarizeSessionMessage(info.firstMessage).slice(0, 20)}`)]);
+  const text = [`**最近会话（${page}/${totalPages} 页）**`, ...entries.map((info, index) => `${start + index + 1}. ${formatSessionTime(info.modified)}｜${info.messageCount} 条消息\n${info.name?.trim() || `摘要：${titleFor(info)}`}`), page < totalPages ? `发送 /resume page ${page + 1} 查看下一页。` : page > 1 ? "发送 /resume page 1 返回第一页。" : "点击按钮恢复，或发送 /resume 编号。"].join("\n");
+  const rows = entries.map((info, index) => [buttons.issue(sessionKey(msg), "resume", String(start + index + 1), `${start + index + 1}·${titleFor(info).slice(0, 20)}`)]);
   const navigation: ReturnType<CommandButtons["issue"]>[] = [];
   if (page > 1) navigation.push(buttons.issue(sessionKey(msg), "resume_page", String(page - 1), "上一页"));
   if (page < totalPages) navigation.push(buttons.issue(sessionKey(msg), "resume_page", String(page + 1), "下一页"));
@@ -502,7 +503,7 @@ export default function qqBridge(pi: ExtensionAPI) {
       const elapsed = state.startedAt ? formatElapsed(Date.now() - state.startedAt) : "-";
       return `**任务状态**：${state.phase}｜已用：${elapsed}｜队列：${conversations.queuedMessages}`;
     };
-    const handle = async (msg: QqInbound) => {
+    const handle = async (msg: QqInbound, onSettled?: (ok: boolean) => void) => {
       const raw = msg.content.trim();
       const formCommand = /^\/form(?:\s+|$)/i.test(raw);
       const naturalForm = /表单|form/i.test(raw) && !/不要|无需|不用.*表单/i.test(raw);
@@ -700,7 +701,7 @@ export default function qqBridge(pi: ExtensionAPI) {
           await client.reply(msg, text.slice(0, 1800), conversations.dedupe.nextSeq(msg), undefined, false);
           conversations.dedupe.advance(msg);
         }).catch(() => {});
-      });
+      }, onSettled);
       if (result === "busy") {
         logEvent("message.queue_full", { messageId: msg.messageId });
         void client.reply(msg, "当前待处理消息较多，请稍后再发。", 1).catch(() => {});
@@ -708,10 +709,25 @@ export default function qqBridge(pi: ExtensionAPI) {
       if (result === "duplicate") logEvent("message.duplicate_ignored", { messageId: msg.messageId });
       qqRuntime.activeSessions = conversations.activeSessions;
       qqRuntime.queuedMessages = conversations.queuedMessages;
+      return result;
     };
     const scheduler = new ReminderScheduler(async (reminder) => {
       const scheduled = reminderInbound(reminder);
-      if (reminder.mode === "prompt") { await handle(scheduled); return; }
+      if (reminder.mode === "prompt") {
+        await new Promise<void>((resolve, reject) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (ok) resolve();
+            else reject(new Error("定时任务执行或发送失败"));
+          };
+          void handle(scheduled, finish).then((result) => {
+            if (result !== "queued") finish(false);
+          }).catch(() => finish(false));
+        });
+        return;
+      }
       try { await client.reply(scheduled, `⏰ 提醒：${reminder.text}`, 1, undefined, true); }
       catch (error) {
         if (reminder.kind === "group") await client.reply({ ...scheduled, kind: "c2c", conversationOpenid: reminder.authorOpenid }, `⏰ 群提醒发送失败，已转为私聊：${reminder.text}`, 1, undefined, true);

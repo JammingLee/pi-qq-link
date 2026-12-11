@@ -18,6 +18,8 @@ export type Reminder = {
   until?: number;
   paused?: boolean;
   missedPolicy?: "run" | "skip";
+  retryAt?: number;
+  attempts?: number;
   status: "pending" | "sent" | "cancelled";
   createdAt: number;
 };
@@ -91,7 +93,7 @@ export class ReminderScheduler {
 
   async runDue() {
     const now = Date.now();
-    for (const reminder of read().filter((item) => item.status === "pending" && !item.paused && item.at <= now)) {
+    for (const reminder of read().filter((item) => item.status === "pending" && !item.paused && (item.retryAt ?? item.at) <= now)) {
       if (reminder.until && reminder.at > reminder.until) {
         const items = read(); const item = items.find((entry) => entry.id === reminder.id); if (item) { item.status = "cancelled"; write(items); }
         continue;
@@ -110,10 +112,19 @@ export class ReminderScheduler {
             item.at = nextReminderAt(item);
             if (item.until && item.at > item.until) item.status = "sent";
           }
+          item.retryAt = undefined;
+          item.attempts = 0;
           write(items);
         }
       } catch {
-        // Keep pending reminders retryable; the next tick will try again.
+        // Keep pending reminders retryable with exponential backoff; the next tick will try again.
+        const items = read();
+        const item = items.find((entry) => entry.id === reminder.id);
+        if (item) {
+          item.attempts = (item.attempts || 0) + 1;
+          item.retryAt = Date.now() + Math.min(3_600_000, 60_000 * 2 ** Math.min(item.attempts - 1, 6));
+          write(items);
+        }
       }
     }
   }

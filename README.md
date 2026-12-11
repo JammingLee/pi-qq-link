@@ -58,13 +58,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.4.4
+pi install npm:pi-qq-link@1.4.5
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.4.4
+pi install git:github.com/JammingLee/pi-qq-link@v1.4.5
 ```
 
 从源码开发：
@@ -192,7 +192,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 | --- | --- |
 | `/new` | 停止当前生成并新建 Pi 会话 |
 | `/name [名称]` | 查看或设置当前会话名称 |
-| `/resume` | 每页 4 条单列显示历史会话，带上一页/下一页 |
+| `/resume` | 每页 4 条显示历史会话，优先展示 `/name` 名称，带上一页/下一页 |
 | `/resume page <页号>` | 翻到指定页 |
 | `/resume <编号>` | 恢复会话 |
 | `/search [关键词]` | 搜索历史会话；无参数列出最近会话 |
@@ -253,7 +253,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.4.4
+pi install npm:pi-qq-link@1.4.5
 ```
 
 ## 卸载

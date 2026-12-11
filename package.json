@@ -1,6 +1,6 @@
 {
   "name": "pi-qq-link",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "type": "module",
   "description": "Pi extension and one-command installer for QQ group and C2C messaging",
   "license": "MIT",
