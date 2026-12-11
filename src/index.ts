@@ -64,6 +64,10 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
         const skills = await manager.skills(msg);
         return skills.length ? ["共享技能：", ...skills.map((skill) => `${skill.name} - ${skill.description}\n路径：${skill.filePath}`)].join("\n") : "未发现共享技能。";
       }
+      case "name": {
+        if (!arg) return `当前会话名称：${await manager.sessionName(msg) || "未命名"}`;
+        return `会话已命名为：${await manager.setName(msg, arg)}`;
+      }
       case "usage": {
         const stats = await manager.usage(msg) as any;
         return [`**会话用量**`, `输入 Token：${stats.tokens.input}`, `输出 Token：${stats.tokens.output}`, `缓存读取：${stats.tokens.cacheRead}`, `缓存写入：${stats.tokens.cacheWrite}`, `工具调用：${stats.toolCalls}`, `累计费用：${stats.cost ?? "未知"}`].join("\n");
@@ -232,6 +236,7 @@ async function replyCommand(client: QqClient, msg: QqInbound, text: string, seq 
 export function formatHelp(config: BridgeConfig) {
   return ["**会话与模型**",
     "/new - 新建当前 QQ 会话对应的 Pi 会话",
+    "/name [名称] - 查看或设置当前会话名称",
     "/resume - 列出历史会话；/resume 编号 - 恢复会话；/resume page 2 - 翻页",
     "/search 关键词 - 搜索历史会话",
     "/model - 列出模型；/model 编号或provider/model - 切换模型",

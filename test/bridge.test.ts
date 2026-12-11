@@ -335,6 +335,16 @@ test("stream command toggles experimental streaming only in private chat", async
   assert.equal(loadConfig()?.streamReplies, false);
 });
 
+test("name command reads and updates the current session name", async () => {
+  const manager = {
+    sessionName: async () => "未命名",
+    setName: async (_msg: unknown, value: string) => value.trim(),
+  } as unknown as InstanceType<typeof ConversationManager>;
+  const client = { reply: async () => {} } as unknown as InstanceType<typeof QqClient>;
+  assert.match((await handleSlashCommand("name", config, c2c, client, manager)) || "", /未命名/);
+  assert.match((await handleSlashCommand("name 项目评审", config, c2c, client, manager)) || "", /项目评审/);
+});
+
 test("QQ media tool detects and sends images, videos and voice", async () => {
   const dir = mkdtempSync(join(tmpdir(), "qq-media-"));
   try {

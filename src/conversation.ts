@@ -553,6 +553,19 @@ export class ConversationManager {
     return session.getSessionStats();
   }
 
+  async sessionName(msg: QqInbound) {
+    const session = await this.session(msg);
+    return session.sessionManager.getSessionName();
+  }
+
+  async setName(msg: QqInbound, name: string) {
+    const clean = name.trim().slice(0, 80);
+    if (!clean) throw new Error("会话名称不能为空");
+    const session = await this.session(msg);
+    session.setSessionName(clean);
+    return clean;
+  }
+
   private async contentForPrompt(msg: QqInbound): Promise<{ text: string; images: PromptImage[] }> {
     const restored = this.formAnswerMailbox?.take(sessionKey(msg)) || [];
     const restoredText = restored.length ? `用户此前对未完成表单的回答：${restored.map((item) => item.answers.join("、")).join("；")}` : "";
