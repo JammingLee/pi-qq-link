@@ -5,6 +5,95 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-11
+
+### Added
+
+- Real-device regression matrix and CI checklist for iOS, Android and desktop QQ.
+- Enhanced `qqctl doctor` with service, gateway, persistence, disk, permission and recent-error health checks.
+- Task history journal and form answer mailbox for restart recovery.
+- API circuit breaker for auth, stream, interaction and message failures.
+- `/usage` command and per-run token/cost logging.
+- Security audit events for allowed/blocked tools and dangerous command confirmation.
+- Fault-injection tests for corrupt caches, 429 responses and repeated 5xx failures.
+- Release documentation consistency check.
+
+### Fixed
+
+- Restored form text answers are consumed by the next agent turn after a bridge restart.
+- WebSocket heartbeat ACK timeouts now trigger a clean reconnect.
+
+## [1.2.9] - 2026-12-11
+
+### Changed
+
+- Send the first progress notice after 30 seconds, then repeat every 60 seconds by default instead of every 30 seconds.
+
+## [1.2.8] - 2026-12-11
+
+### Added
+
+- Persist task snapshots and form metadata across bridge restarts; interrupted tasks are marked failed on startup.
+- Persist interaction IDs for duplicate callback protection after reconnects and restarts.
+- Add Linux systemd unit verification and Windows startup script verification to CI.
+- `/status` now includes task phase, elapsed time and queue depth.
+
+### Fixed
+
+- Detect missed WebSocket heartbeat acknowledgements and force a clean reconnect.
+- Log identify, resume, invalid-session and heartbeat-timeout events.
+- `/model`, `/thinking`, `/workspace` and `/resume` now stop the active generation before applying the command.
+- Block subagent delegation tools in QQ remote sessions by default.
+
+## [1.2.7] - 2026-12-11
+
+### Added
+
+- Unified per-session task states for running, stopping, stopped, failed and completed.
+- Serialized progress, fallback and final messages per session to preserve ordering.
+- Progress notices now include elapsed time and a pre-timeout warning 30 seconds before the limit.
+- `/new` automatically stops the active generation before creating a new session.
+
+### Fixed
+
+- Timeout failures now clear task state and provide a recovery hint instead of leaving stale progress messages.
+- Multi-step authorization prompts now require a short receipt and a verified per-item completion report.
+
+## [1.2.6] - 2026-12-11
+
+### Changed
+
+- Disable automatic quoted replies by default.
+- Set `referenceId` only for explicit quoted messages, preferring `ref_msg_idx` over the message's own `msg_idx`.
+
+## [1.2.5] - 2026-12-11
+
+### Changed
+
+- Disable single-chat streaming by default; use input status, 30-second progress notices and complete chunked replies.
+- Keep Markdown as the default reply format and limit replies to three chunks by default.
+
+### Fixed
+
+- Retry a Markdown reply as plain text when QQ returns an explicit HTTP 400 error, preventing raw Markdown symbols on incompatible clients.
+
+## [1.2.4] - 2026-12-11
+
+### Fixed
+
+- Stop retrying stream recalls after a failed attempt to avoid QQ interface failure warnings.
+- Skip recall calls for UUID stream IDs because the recall endpoint accepts `ROBOT...` message IDs only.
+- Add a recall circuit breaker that temporarily skips further recall attempts after repeated failures.
+
+## [1.2.3] - 2026-12-10
+
+### Fixed
+
+- Start streaming only after real model content arrives instead of opening a stream with a skeleton message.
+- Batch stream updates to at least 120 new characters and 600 ms apart to reduce QQ API pressure.
+- Retry transient stream finalization failures once before falling back.
+- Keep input-status notifications active while waiting for the first stream chunk.
+
 ## [1.2.2] - 2026-12-10
 
 ### Fixed
@@ -125,7 +214,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.3.0
+[1.2.9]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.9
+[1.2.8]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.8
+[1.2.7]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.7
+[1.2.6]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.6
+[1.2.5]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.5
+[1.2.4]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.4
+[1.2.3]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.3
 [1.2.2]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.2
 [1.2.1]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.1
 [1.2.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.2.0

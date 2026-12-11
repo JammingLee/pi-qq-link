@@ -3,6 +3,8 @@ export const STREAM_FALLBACK_NOTICE = "上一条流式回复不完整，请以�
 export class StreamFallbackPolicy {
   private failures = 0;
   private disabledUntil = 0;
+  private recallFailures = 0;
+  private recallDisabledUntil = 0;
   private readonly disableMs: number;
   private readonly threshold: number;
 
@@ -24,5 +26,20 @@ export class StreamFallbackPolicy {
     this.failures++;
     if (this.failures >= this.threshold) this.disabledUntil = now + this.disableMs;
     return { failures: this.failures, disabledUntil: this.disabledUntil, disabled: this.disabledUntil > now };
+  }
+
+  canRecall(now = Date.now()): boolean {
+    return now >= this.recallDisabledUntil;
+  }
+
+  recallSuccess(): void {
+    this.recallFailures = 0;
+    this.recallDisabledUntil = 0;
+  }
+
+  recallFailure(now = Date.now()): { failures: number; disabledUntil: number; disabled: boolean } {
+    this.recallFailures++;
+    if (this.recallFailures >= 2) this.recallDisabledUntil = now + this.disableMs;
+    return { failures: this.recallFailures, disabledUntil: this.recallDisabledUntil, disabled: this.recallDisabledUntil > now };
   }
 }

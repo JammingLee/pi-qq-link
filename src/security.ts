@@ -41,11 +41,12 @@ export function parseInbound(t: string, d: any, envelopeId: string): QqInbound |
   const content = texts.join("\n").trim();
   if (!content && !attachments.length) return null;
   const messageSeq = String(d.message_scene?.ext?.find((v: string) => v.startsWith("msg_idx="))?.slice(8) || "");
+  const referenceId = String(d.message_scene?.ext?.find((v: string) => v.startsWith("ref_msg_idx="))?.slice(12) || "") || (Number(d.message_type) === 103 ? messageSeq : "") || undefined;
   return {
     kind: group ? "group" : "c2c", eventId: String(envelopeId || d.id),
     messageId: String(d.id), authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
     content, timestamp: String(d.timestamp || ""), messageType: Number(d.message_type ?? 0),
-    messageSeq, referenceId: messageSeq || undefined, attachments: attachments.slice(0, 3),
+    messageSeq, referenceId, attachments: attachments.slice(0, 3),
   };
 }
 
@@ -89,6 +90,12 @@ export function authorizeInteraction(interaction: QqInteraction, config: BridgeC
   if (!config.allowedUserOpenids.includes(interaction.authorOpenid)) return "user_not_allowed";
   if (interaction.kind === "group" && !config.allowedGroupOpenids.includes(interaction.conversationOpenid)) return "group_not_allowed";
   return null;
+}
+
+const REMOTE_BLOCKED_TOOLS = new Set(["subagent", "subagents_enable", "subagent_supervisor", "contact_supervisor", "structured_output"]);
+
+export function filterRemoteTools(tools: string[]): string[] {
+  return tools.filter((tool) => !REMOTE_BLOCKED_TOOLS.has(tool) && !tool.startsWith("subagent_"));
 }
 
 export function sessionKey(msg: QqInbound) {

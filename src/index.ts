@@ -5,7 +5,7 @@ import { QqClient } from "./qq-client.ts";
 import { ConversationManager, chunkReply, chunkMarkdownReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
 import type { QqInbound } from "./security.ts";
 import { sessionKey } from "./security.ts";
-import { CommandButtons } from "./interactions.ts";
+import { CommandButtons, InteractionDedupe } from "./interactions.ts";
 import { isAbsolute, join } from "node:path";
 import { daemonStatus, requestRestart, restartDaemon, setAutostart, startDaemon, stopDaemon } from "./control.ts";
 import { serviceInfo } from "./service.ts";
@@ -14,9 +14,18 @@ import { qqRuntime } from "./runtime.ts";
 import { logEvent, readRecentEvents } from "./logger.ts";
 import { ReminderScheduler, parseReminderTime, type Reminder } from "./scheduler.ts";
 import { QQFormManager } from "./forms.ts";
+import { FormStore, FormAnswerMailbox } from "./form-store.ts";
 import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy } from "./stream-policy.ts";
+import { SerialOutputQueue, TaskStateMachine } from "./task-state.ts";
 
 const RESUME_PAGE_SIZE = 4;
+
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return minutes ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`;
+}
 
 function formatSessionTime(date: Date) {
   const pad = (value: number) => String(value).padStart(2, "0");
@@ -43,7 +52,7 @@ async function showResumePage(requestedPage: number, msg: QqInbound, client: QqC
   return null;
 }
 
-export async function handleSlashCommand(input: string, config: BridgeConfig, msg: QqInbound, client: QqClient, manager: ConversationManager, buttons?: CommandButtons, scheduler?: ReminderScheduler): Promise<string | null> {
+export async function handleSlashCommand(input: string, config: BridgeConfig, msg: QqInbound, client: QqClient, manager: ConversationManager, buttons?: CommandButtons, scheduler?: ReminderScheduler, taskLine?: string): Promise<string | null> {
   const [action = "", ...rest] = input.split(/\s+/);
   const arg = rest.join(" ");
   const cmd = action.toLowerCase();
@@ -55,11 +64,15 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
         const skills = await manager.skills(msg);
         return skills.length ? ["共享技能：", ...skills.map((skill) => `${skill.name} - ${skill.description}\n路径：${skill.filePath}`)].join("\n") : "未发现共享技能。";
       }
+      case "usage": {
+        const stats = await manager.usage(msg) as any;
+        return [`**会话用量**`, `输入 Token：${stats.tokens.input}`, `输出 Token：${stats.tokens.output}`, `缓存读取：${stats.tokens.cacheRead}`, `缓存写入：${stats.tokens.cacheWrite}`, `工具调用：${stats.toolCalls}`, `累计费用：${stats.cost ?? "未知"}`].join("\n");
+      }
       case "status": {
         const detail = await manager.status(msg);
         const model = detail.session.model;
         const usage = detail.usage;
-        return formatStatus(config) + "\n\n" + [
+        return formatStatus(config) + (taskLine ? `\n\n${taskLine}` : "") + "\n\n" + [
           `**会话工作区**：${detail.workspace}`,
           `**模型**：${model ? `${model.provider}/${model.id}` : "未选择"}`,
           `**思考强度**：${detail.session.thinkingLevel}`,
@@ -156,7 +169,7 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
       }
       case "workspace": {
         if (!arg) return `当前工作区：${(await manager.status(msg)).workspace}\n发送 /workspace /绝对路径 切换，下一条消息生效。`;
-        return `工作区将在下一条消息生效：${manager.setWorkspace(msg, arg)}`;
+        return `工作区将在下一条消息生效：${await manager.setWorkspace(msg, arg)}`;
       }
       case "stop": return await manager.stopCurrent(msg) ? "已停止当前生成。" : "当前没有正在进行的生成。";
       case "recall": {
@@ -218,6 +231,7 @@ export function formatHelp(config: BridgeConfig) {
     "/thinking - 查看思考强度；/thinking 强度 - 切换",
     "/workspace - 查看工作区；/workspace /绝对路径 - 下一条消息生效",
     "/status - 查看连接、工作区、模型、思考强度和上下文",
+    "/usage - 查看会话 Token、工具调用和累计费用",
     "/stop - 停止当前生成，不停止后台",
     "/recall - 撤回上一条机器人消息；/recall 消息ID - 撤回指定消息",
     "/remind - 查看提醒；/remind 时间 内容 - 创建提醒；/remind cancel 编号 - 取消",
@@ -374,8 +388,14 @@ export default function qqBridge(pi: ExtensionAPI) {
     stop();
     const conversations = new ConversationManager(config);
     const buttons = new CommandButtons(join(CONFIG_DIR, "buttons.json"));
+    const interactionDedupe = new InteractionDedupe(join(CONFIG_DIR, "interactions.json"));
     const streamPolicy = new StreamFallbackPolicy();
-    const forms = new QQFormManager();
+    const taskStates = new TaskStateMachine(join(CONFIG_DIR, "tasks.json"));
+    const outputQueue = new SerialOutputQueue();
+    const formStore = new FormStore(join(CONFIG_DIR, "forms.json"));
+    const formMailbox = new FormAnswerMailbox(join(CONFIG_DIR, "form-answers.json"));
+    const forms = new QQFormManager(formStore, formMailbox);
+    conversations.formAnswerMailbox = formMailbox;
     activeForms = forms;
     conversations.formAsk = (msg, question, options, multiple, validation, timeoutSec) => forms.ask(msg, client, buttons, question, options, multiple, conversations.dedupe.nextSeq(msg), () => conversations.dedupe.advance(msg), validation, timeoutSec);
     activeManager = conversations;
@@ -423,13 +443,29 @@ export default function qqBridge(pi: ExtensionAPI) {
     });
     client.on("unknownUser", (openid, kind) => ctx.ui.notify(`QQ 未授权访问：${kind} ${openid}（可用 /qq allow 授权）`, "warning"));
     const deliver = async (msg: QqInbound, chunks: string[], keyboard?: ReturnType<CommandButtons["keyboard"]>, markdown = config.replyFormat === "markdown") => {
-      let seq = conversations.dedupe.nextSeq(msg);
-      for (const [index, chunk] of chunks.entries()) {
-        await client.reply(msg, chunk, seq, index === chunks.length - 1 ? keyboard : undefined, markdown);
-        seq = conversations.dedupe.advance(msg);
-      }
-      qqRuntime.queuedMessages = conversations.queuedMessages;
-      logEvent("message.completed", { messageId: msg.messageId, kind: msg.kind, chunks: chunks.length });
+      return outputQueue.run(sessionKey(msg), async () => {
+        let seq = conversations.dedupe.nextSeq(msg);
+        for (const [index, chunk] of chunks.entries()) {
+          const isLast = index === chunks.length - 1;
+          try {
+            await client.reply(msg, chunk, seq, isLast ? keyboard : undefined, markdown);
+          } catch (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (!markdown || !/HTTP 400/.test(message)) throw error;
+            logEvent("message.markdown_fallback", { messageId: msg.messageId, error: message });
+            await client.reply(msg, chunk, seq, isLast ? keyboard : undefined, false);
+          }
+          seq = conversations.dedupe.advance(msg);
+        }
+        qqRuntime.queuedMessages = conversations.queuedMessages;
+        logEvent("message.completed", { messageId: msg.messageId, kind: msg.kind, chunks: chunks.length });
+      });
+    };
+    const taskLine = (msg: QqInbound) => {
+      const state = taskStates.get(sessionKey(msg));
+      if (!state) return `**任务状态**：空闲｜队列：${conversations.queuedMessages}`;
+      const elapsed = state.startedAt ? formatElapsed(Date.now() - state.startedAt) : "-";
+      return `**任务状态**：${state.phase}｜已用：${elapsed}｜队列：${conversations.queuedMessages}`;
     };
     const handle = async (msg: QqInbound) => {
       const raw = msg.content.trim();
@@ -444,8 +480,14 @@ export default function qqBridge(pi: ExtensionAPI) {
         return;
       }
       if (!raw.startsWith("/") && await forms.answerText(msg)) return;
+      if (!raw.startsWith("/") && forms.answerRestoredText(msg)) {
+        await handle({ ...msg, content: "请根据我已提交的表单回答继续处理。" });
+        return;
+      }
       if (raw.startsWith("/")) {
-        const reply = await handleSlashCommand(raw.slice(1).trim(), config, msg, client, conversations, buttons, scheduler);
+        const command = raw.slice(1).trim().split(/\s+/)[0]?.toLowerCase();
+        if ((command === "stop" || command === "new") && conversations.isBusy(msg)) taskStates.update(sessionKey(msg), "stopping");
+        const reply = await handleSlashCommand(raw.slice(1).trim(), config, msg, client, conversations, buttons, scheduler, taskLine(msg));
         logEvent("message.command", { messageId: msg.messageId, command: raw });
         if (reply !== null) await client.reply(msg, markdownForQq(reply), 1, undefined, true).catch(() => {});
         return;
@@ -455,6 +497,9 @@ export default function qqBridge(pi: ExtensionAPI) {
         const startedAt = Date.now();
         if (saved) { logEvent("message.resume_delivery", { messageId: msg.messageId, chunks: saved.length }); await deliver(msg, saved); return; }
         if (!session) throw new Error("Pi session unavailable");
+        const taskKey = sessionKey(msg);
+        taskStates.start(taskKey, startedAt);
+        logEvent("task.started", { messageId: msg.messageId, session: taskKey });
         const useStream = msg.kind === "c2c" && config.streamReplies && config.replyFormat === "markdown" && streamPolicy.canStream();
         let inputTimer: ReturnType<typeof setInterval> | undefined;
         let inputRefreshes = 0;
@@ -469,10 +514,8 @@ export default function qqBridge(pi: ExtensionAPI) {
         };
         if (msg.kind === "c2c") {
           await refreshInput();
-          if (!useStream) {
-            inputTimer = setInterval(() => { void refreshInput(); }, 45_000);
-            inputTimer.unref?.();
-          }
+          inputTimer = setInterval(() => { void refreshInput(); }, 45_000);
+          inputTimer.unref?.();
         }
         let answer: string;
         let streamId: string | undefined;
@@ -480,32 +523,47 @@ export default function qqBridge(pi: ExtensionAPI) {
         let streamBuffer = "";
         let lastStreamContent = "";
         let streamQueue = Promise.resolve();
-        let skeletonTimer: ReturnType<typeof setTimeout> | undefined;
-        if (useStream) {
-          skeletonTimer = setTimeout(() => {
-            streamQueue = streamQueue.catch(() => {}).then(async () => {
-              if (streamId || !streamBuffer) return;
-              streamBuffer = `**正在生成回答…**\n\n${streamBuffer}`;
-              lastStreamContent = markdownForQq(streamBuffer);
-              streamId = await client.streamReply(msg, lastStreamContent, streamIndex, conversations.dedupe.nextSeq(msg), undefined, 1);
-              streamIndex++;
-              logEvent("message.stream_skeleton", { messageId: msg.messageId });
-            });
-            void streamQueue.catch((error) => logEvent("message.stream_skeleton_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
-          }, 500);
-          skeletonTimer.unref?.();
-        }
+        let lastStreamAt = 0;
+        let streamTimer: ReturnType<typeof setTimeout> | undefined;
+        const STREAM_MIN_CHARS = 120;
+        const STREAM_MIN_INTERVAL_MS = 600;
         let progressTimer: ReturnType<typeof setTimeout> | undefined;
-        if (config.progressNotifySec > 0 && !useStream) {
+        let warningTimer: ReturnType<typeof setTimeout> | undefined;
+        let progressCount = 0;
+        const clearTaskTimers = () => {
+          if (progressTimer) clearTimeout(progressTimer);
+          if (warningTimer) clearTimeout(warningTimer);
+          progressTimer = undefined; warningTimer = undefined;
+        };
+        const scheduleProgress = () => {
+          if (config.progressNotifySec <= 0) return;
+          const delaySec = progressCount === 0 ? Math.min(30, config.progressNotifySec) : config.progressNotifySec;
           progressTimer = setTimeout(() => {
-            void (async () => {
-              try {
-                await client.reply(msg, "仍在处理中，请稍候……", conversations.dedupe.nextSeq(msg));
-                conversations.dedupe.advance(msg);
-              } catch (error) { console.error("[qq] progress notice failed", error instanceof Error ? error.message : String(error)); }
-            })();
-          }, config.progressNotifySec * 1000);
+            const state = taskStates.get(taskKey);
+            if (!state || !["running", "stopping"].includes(state.phase)) return;
+            const elapsed = formatElapsed(Date.now() - startedAt);
+            void outputQueue.run(taskKey, async () => {
+              await client.reply(msg, `仍在处理中（已用 ${elapsed}）……`, conversations.dedupe.nextSeq(msg), undefined, false);
+              conversations.dedupe.advance(msg);
+            }).catch((error) => logEvent("task.progress_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
+            logEvent("task.progress", { messageId: msg.messageId, elapsedMs: Date.now() - startedAt, intervalSec: delaySec });
+            progressCount++;
+            scheduleProgress();
+          }, delaySec * 1000);
           progressTimer.unref?.();
+        };
+        scheduleProgress();
+        if (config.promptTimeoutSec > 35) {
+          warningTimer = setTimeout(() => {
+            const state = taskStates.get(taskKey);
+            if (!state || !["running", "stopping"].includes(state.phase)) return;
+            void outputQueue.run(taskKey, async () => {
+              await client.reply(msg, "即将超时（约 30 秒），可发送 /stop 停止。", conversations.dedupe.nextSeq(msg), undefined, false);
+              conversations.dedupe.advance(msg);
+            }).catch(() => {});
+            logEvent("task.timeout_warning", { messageId: msg.messageId });
+          }, (config.promptTimeoutSec - 30) * 1000);
+          warningTimer.unref?.();
         }
         const flushStream = (final = false): Promise<void> => {
           streamQueue = streamQueue.catch(() => {}).then(async () => {
@@ -516,6 +574,7 @@ export default function qqBridge(pi: ExtensionAPI) {
             streamId = await client.streamReply(msg, content, index, conversations.dedupe.nextSeq(msg), streamId, final ? 10 : 1);
             streamIndex++;
             lastStreamContent = content;
+            lastStreamAt = Date.now();
             logEvent("message.stream_chunk", { messageId: msg.messageId, index, final, length: content.length });
           });
           return streamQueue;
@@ -523,11 +582,25 @@ export default function qqBridge(pi: ExtensionAPI) {
         const executeStartedAt = Date.now();
         try {
           answer = await conversations.execute(text, session, msg, images, useStream ? (delta) => {
-            if (skeletonTimer) { clearTimeout(skeletonTimer); skeletonTimer = undefined; }
             streamBuffer += delta;
-            if (streamBuffer.length - lastStreamContent.length >= 40) void flushStream().catch((error) => console.error("[qq] stream update failed", error instanceof Error ? error.message : String(error)));
+            if (streamBuffer.length - lastStreamContent.length < STREAM_MIN_CHARS || streamTimer) return;
+            const delay = Math.max(0, STREAM_MIN_INTERVAL_MS - (Date.now() - lastStreamAt));
+            streamTimer = setTimeout(() => {
+              streamTimer = undefined;
+              void flushStream().catch((error) => logEvent("message.stream_update_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
+            }, delay);
+            streamTimer.unref?.();
           } : undefined);
-        } finally { if (progressTimer) clearTimeout(progressTimer); if (inputTimer) clearInterval(inputTimer); if (skeletonTimer) clearTimeout(skeletonTimer); }
+        } catch (error) {
+          const phase = taskStates.get(taskKey)?.phase === "stopping" ? "stopped" : "failed";
+          taskStates.update(taskKey, phase);
+          logEvent(phase === "stopped" ? "task.stopped" : "task.failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) });
+          throw error;
+        } finally {
+          clearTaskTimers();
+          if (inputTimer) clearInterval(inputTimer);
+          if (streamTimer) clearTimeout(streamTimer);
+        }
         logEvent("message.model_completed", { messageId: msg.messageId, durationMs: Date.now() - executeStartedAt, totalDurationMs: Date.now() - startedAt });
         let fallbackPlainText = false;
         if (useStream) {
@@ -539,21 +612,33 @@ export default function qqBridge(pi: ExtensionAPI) {
           if (streamError) {
             fallbackPlainText = true;
             const policy = streamPolicy.failure();
-            const recalled = streamId ? await client.recallStream(msg, streamId) : true;
-            logEvent("message.stream_failed", { messageId: msg.messageId, error: streamError instanceof Error ? streamError.message : String(streamError), streamId, recalled, streamingDisabled: policy.disabled, disabledUntil: policy.disabled ? new Date(policy.disabledUntil).toISOString() : undefined });
+            let recalled = !streamId;
+            let recallDisabled = false;
+            if (streamId && streamPolicy.canRecall()) {
+              recalled = await client.recallStream(msg, streamId);
+              if (recalled) streamPolicy.recallSuccess();
+              else recallDisabled = streamPolicy.recallFailure().disabled;
+            } else if (streamId) recallDisabled = true;
+            logEvent("message.stream_failed", { messageId: msg.messageId, error: streamError instanceof Error ? streamError.message : String(streamError), streamId, recalled, recallDisabled, streamingDisabled: policy.disabled, disabledUntil: policy.disabled ? new Date(policy.disabledUntil).toISOString() : undefined });
             if (!recalled) {
-              const noticeSeq = conversations.dedupe.nextSeq(msg);
-              await client.reply(msg, STREAM_FALLBACK_NOTICE, noticeSeq, undefined, false).catch((error) => logEvent("message.stream_notice_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
-              conversations.dedupe.advance(msg);
+              await outputQueue.run(taskKey, async () => {
+                const noticeSeq = conversations.dedupe.nextSeq(msg);
+                await client.reply(msg, STREAM_FALLBACK_NOTICE, noticeSeq, undefined, false);
+                conversations.dedupe.advance(msg);
+              }).catch((error) => logEvent("message.stream_notice_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
             }
           } else {
             streamPolicy.success();
             if (config.quickActions) {
-              const keyboard = quickActionKeyboard(msg, buttons);
-              await client.reply(msg, "快捷操作", conversations.dedupe.nextSeq(msg), keyboard, true);
-              conversations.dedupe.advance(msg);
+              await outputQueue.run(taskKey, async () => {
+                const keyboard = quickActionKeyboard(msg, buttons);
+                await client.reply(msg, "快捷操作", conversations.dedupe.nextSeq(msg), keyboard, true);
+                conversations.dedupe.advance(msg);
+              });
             }
             logEvent("message.stream_completed", { messageId: msg.messageId, chunks: streamIndex });
+            taskStates.update(taskKey, "completed");
+            logEvent("task.completed", { messageId: msg.messageId, durationMs: Date.now() - startedAt });
             return;
           }
         }
@@ -562,13 +647,21 @@ export default function qqBridge(pi: ExtensionAPI) {
         if (allChunks.length > chunks.length && chunks[0]) chunks[chunks.length - 1] += "\n（内容较长，已截断）";
         conversations.dedupe.checkpointAnswer(msg, chunks);
         await deliver(msg, chunks, fallbackPlainText ? undefined : config.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && config.replyFormat === "markdown");
+        taskStates.update(taskKey, "completed");
+        logEvent("task.completed", { messageId: msg.messageId, durationMs: Date.now() - startedAt });
       }, async (message) => {
         qqRuntime.queuedMessages = conversations.queuedMessages;
-        logEvent("message.failed", { messageId: msg.messageId, error: message, hasCheckpoint: conversations.dedupe.hasAnswer(msg) });
-        // A checkpointed answer is resumed after restart; do not mix an error
-        // message into its msg_seq stream.
+        const taskKey = sessionKey(msg);
+        const timeout = /处理超时/.test(message);
+        const clean = timeout ? message : `处理失败：${message}`;
+        taskStates.update(taskKey, "failed");
+        logEvent("message.failed", { messageId: msg.messageId, error: message, hasCheckpoint: conversations.dedupe.hasAnswer(msg), timeout });
         if (conversations.dedupe.hasAnswer(msg)) { ctx.ui.notify(message, "error"); return; }
-        try { await client.reply(msg, message.slice(0, 1800), conversations.dedupe.nextSeq(msg)); } catch { /* avoid duplicate send retries */ }
+        const text = timeout ? `${clean}\n发送任意消息继续，或输入 /new 重新开始。` : clean;
+        await outputQueue.run(taskKey, async () => {
+          await client.reply(msg, text.slice(0, 1800), conversations.dedupe.nextSeq(msg), undefined, false);
+          conversations.dedupe.advance(msg);
+        }).catch(() => {});
       });
       if (result === "busy") {
         logEvent("message.queue_full", { messageId: msg.messageId });
@@ -602,6 +695,10 @@ export default function qqBridge(pi: ExtensionAPI) {
         content: "", timestamp: interaction.timestamp, messageType: 0, messageSeq: "", interactionId: interaction.id, attachments: [],
       };
       void client.respondInteraction(interaction.id, 0).catch((error) => logEvent("message.interaction_ack_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
+      if (!interactionDedupe.claim(interaction.id)) {
+        logEvent("message.interaction_duplicate", { interactionId: interaction.id, type: interaction.type });
+        return;
+      }
       logEvent("message.interaction", { interactionId: interaction.id, type: interaction.type, featureId: interaction.featureId, feedbackOpt: interaction.feedbackOpt, checked: interaction.checked, action: interaction.action, authorizeScope: interaction.authorizeScope });
       if (interaction.type === 13) return;
       if (interaction.type === 14) {

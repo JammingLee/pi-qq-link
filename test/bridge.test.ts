@@ -8,20 +8,21 @@ import type { BridgeConfig } from "../src/config.ts";
 const testRoot = mkdtempSync(join(tmpdir(), "pi-qq-all-"));
 process.env.PI_QQ_CONFIG_DIR = join(testRoot, "config");
 process.on("exit", () => rmSync(testRoot, { recursive: true, force: true }));
-const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey } = await import("../src/security.ts");
+const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey, filterRemoteTools } = await import("../src/security.ts");
 const { chunkReply, chunkMarkdownReply, markdownForQq, plainTextForQq, DedupeStore, ConversationManager, summarizeSessionMessage } = await import("../src/conversation.ts");
 const { loadConfig, saveConfig, CONFIG_PATH } = await import("../src/config.ts");
 const { QqClient } = await import("../src/qq-client.ts");
 const { GatewayLease, readGateway, writeGateway } = await import("../src/gateway.ts");
 const { logEvent, readRecentEvents } = await import("../src/logger.ts");
 const { formatHelp, formatLogs, formatStatus, handleSlashCommand } = await import("../src/index.ts");
-const { CommandButtons } = await import("../src/interactions.ts");
+const { CommandButtons, InteractionDedupe } = await import("../src/interactions.ts");
 const { describeAttachments, prepareAttachments } = await import("../src/attachments.ts");
 const { createSkillToolExtension, validateSkillProgram } = await import("../src/skill-exec.ts");
 const { createQqMediaToolExtension } = await import("../src/media-tool.ts");
 const { createQQMentionToolExtension } = await import("../src/mention-tool.ts");
 const { ReminderScheduler, parseReminderTime } = await import("../src/scheduler.ts");
 const { QQFormManager } = await import("../src/forms.ts");
+const { FormStore } = await import("../src/form-store.ts");
 const { rateLimitPolicy } = await import("../src/rate-limit.ts");
 const { pythonBin } = await import("../src/dependencies.ts");
 const { StreamFallbackPolicy } = await import("../src/stream-policy.ts");
@@ -38,7 +39,7 @@ const group = parseInbound("GROUP_AT_MESSAGE_CREATE", {
 const c2c = parseInbound("C2C_MESSAGE_CREATE", { id: "m2", content: "hi", author: { user_openid: "u1" } }, "e2")!;
 
 test("parses group and C2C messages and enforces both whitelists", () => {
-  assert.equal(group.authorOpenid, "u1"); assert.equal(group.messageSeq, "42"); assert.equal(group.referenceId, "42");
+  assert.equal(group.authorOpenid, "u1"); assert.equal(group.messageSeq, "42"); assert.equal(group.referenceId, undefined);
   assert.equal(authorize(group, config), null); assert.equal(authorize(c2c, config), null);
   assert.equal(authorize(group, { ...config, allowedGroupOpenids: [] }), "group_not_allowed");
   assert.equal(authorize(c2c, { ...config, allowedUserOpenids: [] }), "user_not_allowed");
@@ -55,11 +56,16 @@ test("parses group and C2C messages and enforces both whitelists", () => {
   const menu = parseInteraction("INTERACTION_CREATE", { id: "menu1", type: 12, scene: "c2c", user_openid: "u1", data: { resolved: { feature_id: "status" } } }, "e");
   assert.equal(menu?.type, 12); assert.equal(menu?.featureId, "status");
   assert.equal(authorizeInteraction(interaction!, { ...config, allowedGroupOpenids: [] }), "group_not_allowed");
-  const quoted = parseInbound("GROUP_AT_MESSAGE_CREATE", { id: "q1", content: " ", message_type: 103, group_openid: "g1", author: { member_openid: "u1" }, msg_elements: [{ message_type: 103, content: "读取这个文件", attachments: [{ url: "https://example.com/a.docx", filename: "a.docx", content_type: "file", size: 123 }] }] }, "e");
+  const quoted = parseInbound("GROUP_AT_MESSAGE_CREATE", { id: "q1", content: " ", message_type: 103, group_openid: "g1", author: { member_openid: "u1" }, message_scene: { ext: ["msg_idx=42", "ref_msg_idx=41"] }, msg_elements: [{ message_type: 103, content: "读取这个文件", attachments: [{ url: "https://example.com/a.docx", filename: "a.docx", content_type: "file", size: 123 }] }] }, "e");
   assert.equal(quoted?.content, "读取这个文件");
   assert.equal(quoted?.attachments.length, 1);
   assert.equal(quoted?.attachments[0].filename, "a.docx");
+  assert.equal(quoted?.referenceId, "41");
   assert.equal(authorize(quoted!, config), null);
+});
+
+test("QQ remote sessions block subagent delegation tools", () => {
+  assert.deepEqual(filterRemoteTools(["read", "bash", "subagent", "subagent_status", "subagent_agents", "ask_user_question"]), ["read", "bash", "ask_user_question"]);
 });
 
 test("converts Markdown replies to QQ plain text", () => {
@@ -184,9 +190,39 @@ test("queue stats exclude the active task and enforce the per-session cap", asyn
   manager.stop();
 });
 
+test("new session stops an active run before rebuilding", async () => {
+  const manager = new ConversationManager({ ...config, maxQueuedMessages: 1 });
+  const key = sessionKey(c2c);
+  let aborted = false;
+  (manager as any).activeRuns.set(key, { abort: async () => { aborted = true; (manager as any).activeRuns.delete(key); } });
+  (manager as any).session = async () => ({ model: undefined, thinkingLevel: undefined, setModel: async () => {}, setThinkingLevel: () => {}, dispose: () => {} });
+  await manager.newSession(c2c);
+  assert.equal(aborted, true);
+  assert.equal(manager.isBusy(c2c), false);
+  manager.stop();
+});
+
 test("config persists with private permissions", () => {
   saveConfig(config); assert.equal(loadConfig()?.appId, "test");
   if (process.platform !== "win32") assert.equal(statSync(CONFIG_PATH).mode & 0o777, 0o600);
+});
+
+test("stable reply profile is the default", () => {
+  writeFileSync(CONFIG_PATH, JSON.stringify({ appId: "test", appSecret: "secret" }));
+  const loaded = loadConfig()!;
+  assert.equal(loaded.streamReplies, false);
+  assert.equal(loaded.replyFormat, "markdown");
+  assert.equal(loaded.progressNotifySec, 60);
+  assert.equal(loaded.maxReplyChunks, 3);
+  assert.equal(loaded.quoteReplies, false);
+  saveConfig(config);
+});
+
+test("interaction dedupe survives restarts", () => {
+  const file = join(testRoot, "interactions.json");
+  assert.equal(new InteractionDedupe(file).claim("i1"), true);
+  assert.equal(new InteractionDedupe(file).claim("i1"), false);
+  assert.equal(new InteractionDedupe(file).claim("i2"), true);
 });
 
 test("command buttons are single-use, session-bound and survive restarts", () => {
@@ -335,6 +371,16 @@ test("reminder scheduler persists, lists, cancels and runs due tasks", async () 
   assert.equal(next.at - recurring.at, 24 * 60 * 60_000);
 });
 
+test("form metadata persists across bridge restarts", () => {
+  const file = join(testRoot, "forms.json");
+  const first = new FormStore(file);
+  first.put({ id: "f1", key: "k1", question: "选择", options: ["A", "B"], multiple: false, createdAt: 1, expiresAt: Date.now() + 60_000 });
+  const restarted = new FormStore(file);
+  assert.equal(restarted.get("f1")?.question, "选择");
+  restarted.remove("f1");
+  assert.equal(new FormStore(file).get("f1"), undefined);
+});
+
 test("QQ forms wait for button answers and support text answers", async () => {
   const forms = new QQFormManager();
   const buttons = new CommandButtons();
@@ -367,18 +413,35 @@ test("stream fallback policy disables streaming after repeated failures", () => 
   assert.equal(policy.canStream(100), false);
   policy.success();
   assert.equal(policy.canStream(100), true);
+  assert.equal(policy.canRecall(0), true);
+  assert.equal(policy.recallFailure(0).disabled, false);
+  assert.equal(policy.recallFailure(10).disabled, true);
+  assert.equal(policy.canRecall(100), false);
+  policy.recallSuccess();
+  assert.equal(policy.canRecall(100), true);
 });
 
-test("client recalls failed streams with retries", async () => {
+test("client skips recall for non-recallable stream IDs", async () => {
+  let calls = 0;
+  const fetcher = (async (url: any) => {
+    if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    calls++; throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  assert.equal(await client.recallStream(group, "70c231df-8dff-43c3-bfc1-615bb1b07b73"), false);
+  assert.equal(calls, 0, "no API call should be made for a stream UUID");
+});
+
+test("client does not retry failed stream recalls", async () => {
   let calls = 0;
   const fetcher = (async (url: any, init: any) => {
     if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
-    if (init.method === "DELETE") { calls++; return calls === 1 ? new Response("fail", { status: 500 }) : new Response(null, { status: 204 }); }
+    if (init.method === "DELETE") { calls++; return new Response("fail", { status: 400 }); }
     throw new Error(`unexpected ${url}`);
   }) as typeof fetch;
   const client = new QqClient(config, fetcher);
-  assert.equal(await client.recallStream(group, "stream-1"), true);
-  assert.equal(calls, 2);
+  assert.equal(await client.recallStream(group, "ROBOT1.0_test"), false);
+  assert.equal(calls, 1);
 });
 
 test("client sends QQ tuwen cards", async () => {
@@ -541,7 +604,7 @@ test("client authenticates, stays connected, replies passively and stops", async
     const ws = MockSocket.instances[0]; assert.ok(ws); ws.ready(); await new Promise((r) => setTimeout(r, 100));
     assert.equal(status, "ready"); assert.equal(gateways, 1); assert.equal(MockSocket.instances.length, 1);
     assert.deepEqual(ws.sent[0].d.shard, [0, 1]); assert.equal(ws.sent[0].d.intents, (1 << 25) | (1 << 26));
-    await client.reply(group, "hello", 1); assert.equal(replies, 1);
+    await client.reply({ ...group, referenceId: "42" }, "hello", 1); assert.equal(replies, 1);
     ws.close(); await new Promise((r) => setTimeout(r, 1600));
     assert.equal(MockSocket.instances.length, 2);
     assert.equal(MockSocket.instances[1].sent[0].op, 6);
@@ -599,6 +662,21 @@ test("client streams C2C markdown updates and final state", async () => {
   assert.equal(sent[0].input_state, 1); assert.equal(sent[0].index, 0); assert.equal(sent[0].stream_msg_id, undefined);
   assert.equal(sent[1].input_state, 10); assert.equal(sent[1].index, 1); assert.equal(sent[1].stream_msg_id, "stream-1");
   assert.match(String(sent[1].content_raw), /第二段/);
+});
+
+test("client retries a failed stream final state once", async () => {
+  let calls = 0;
+  const fetcher = (async (url: any) => {
+    if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    if (String(url).includes("stream_messages")) {
+      calls++;
+      return calls === 1 ? new Response("fail", { status: 500 }) : new Response(JSON.stringify({ id: "stream-final" }));
+    }
+    throw new Error(`unexpected ${url}`);
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  assert.equal(await client.streamReply(c2c, "完整回复", 3, 1, "stream-1", 10), "stream-final");
+  assert.equal(calls, 2);
 });
 
 test("client sends C2C input status notifications", async () => {

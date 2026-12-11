@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { readState, writeState, readRuntimeState, writeRuntimeState, STATE_PATH, type BridgeConfig } from "./config.ts";
-import { sanitizePrompt, sessionKey, type QqInbound } from "./security.ts";
+import { sanitizePrompt, sessionKey, filterRemoteTools, type QqInbound } from "./security.ts";
 import { prepareAttachments, type PromptImage } from "./attachments.ts";
 import { createSkillToolExtension } from "./skill-exec.ts";
 import { createQqFileToolExtension } from "./file-tool.ts";
@@ -14,6 +14,7 @@ import { createQQCardToolExtension } from "./card-tool.ts";
 import { createQQMentionToolExtension } from "./mention-tool.ts";
 import type { ReminderScheduler } from "./scheduler.ts";
 import { logEvent } from "./logger.ts";
+import type { FormAnswerMailbox } from "./form-store.ts";
 
 type Claim = {
   status: "processing" | "delivery_failed" | "done" | "failed";
@@ -231,6 +232,7 @@ export class ConversationManager {
   private stopping = new Set<string>();
   private activeWorkspaces = new Map<string, string>();
   private resumeChoices = new Map<string, { at: number; paths: string[] }>();
+  private lastUsage = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }>();
   private disposed = false;
   get activeSessions() { return this.sessions.size; }
   get queuedMessages() { return [...this.pendingByKey.values()].reduce((sum, value) => sum + value, 0); }
@@ -245,6 +247,7 @@ export class ConversationManager {
   mentionSender?: (msg: QqInbound, text: string) => Promise<void>;
   reminderScheduler?: ReminderScheduler;
   formAsk?: (msg: QqInbound, question: string, options: string[], multiple: boolean, validation?: { type: string; pattern?: string }, timeoutSec?: number) => Promise<string[]>;
+  formAnswerMailbox?: FormAnswerMailbox;
   constructor(config: BridgeConfig, dedupe = new DedupeStore(), attachmentReader?: (url: string) => Promise<{ data: Buffer; contentType: string }>) { this.config = config; this.dedupe = dedupe; this.attachmentReader = attachmentReader; }
 
   private async create(msg: QqInbound, workspace: string): Promise<AgentSession> {
@@ -276,25 +279,28 @@ export class ConversationManager {
         if (userPolicy && !userPolicy.includes("*")) tools = tools.filter((tool) => userPolicy.includes(tool));
         if (groupPolicy && !groupPolicy.includes("*")) tools = tools.filter((tool) => groupPolicy.includes(tool));
         tools = tools.filter((tool) => !this.config.denyTools?.includes(tool));
-        return tools;
+        return filterRemoteTools(tools);
       };
       loader = new DefaultResourceLoader({
         cwd: workspace, agentDir: getAgentDir(), noExtensions: false, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-        systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. For local screenshots or charts that should appear inside Markdown, use qq_markdown_image to upload them to QQ material management. For a news item, report result or link preview, use qq_send_card. To mention a group member or the whole group, use qq_mention; @everyone is disabled unless the owner explicitly enables it. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.`,
+        systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. For local screenshots or charts that should appear inside Markdown, use qq_markdown_image to upload them to QQ material management. For a news item, report result or link preview, use qq_send_card. To mention a group member or the whole group, use qq_mention; @everyone is disabled unless the owner explicitly enables it. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. When the user authorizes a multi-step plan, acknowledge once with a short receipt such as “已收到，正在执行”, then execute without repeating the full instruction. Finish with a concise per-item report and verification evidence. Never claim an action completed unless it was actually executed and verified. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.`,
         extensionFactories: [
           (pi) => {
             pi.on("tool_call", async (event) => {
               logEvent("tool.call", { toolName: event.toolName, session: key });
               if (event.toolName === "skill_exec" || permittedTools().includes(event.toolName)) {
+                logEvent("security.tool_allowed", { toolName: event.toolName, session: key, kind: msg.kind });
                 if (event.toolName === "bash" && this.config.dangerousConfirm) {
                   const command = String((event as any).input?.command || "");
                   if (/\brm\s+(-[^\s]*r[^\s]*f|-[^\s]*f[^\s]*r)\b|\bdd\b|\bmkfs\b|\bshutdown\b|\breboot\b|\bchmod\s+(-R\s+)?777\b|\bcurl\b[^|]*\|\s*(ba)?sh\b|\bwget\b[^|]*\|\s*(ba)?sh\b/.test(command)) {
                     const answer = await this.formAsk?.(msg, `危险命令确认：\n${command.slice(0, 500)}`, ["允许", "拒绝"], false);
+                    logEvent("security.dangerous_command_confirm", { session: key, commandLength: command.length, allowed: Boolean(answer?.includes("允许")) });
                     if (!answer?.includes("允许")) return { block: true, reason: "Dangerous command rejected by QQ user" };
                   }
                 }
                 return;
               }
+              logEvent("security.tool_blocked", { toolName: event.toolName, session: key, kind: msg.kind, authorOpenid: msg.authorOpenid });
               return { block: true, reason: "Blocked by QQ remote-access policy" };
             });
             pi.on("before_agent_start", (event) => {
@@ -390,8 +396,20 @@ export class ConversationManager {
     await active.abort(); return true;
   }
 
+  private async waitForIdle(msg: QqInbound, timeoutMs = 5_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.isBusy(msg) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (this.isBusy(msg)) throw new Error("停止当前生成超时，请稍后再试");
+  }
+
+  private async ensureIdle(msg: QqInbound): Promise<void> {
+    if (!this.isBusy(msg)) return;
+    await this.stopCurrent(msg);
+    await this.waitForIdle(msg);
+  }
+
   async newSession(msg: QqInbound) {
-    if (this.isBusy(msg)) throw new Error("当前正在生成，请先 /stop");
+    await this.ensureIdle(msg);
     const key = sessionKey(msg);
     const existing = this.sessions.get(key);
     let previousModel: AgentSession["model"];
@@ -418,7 +436,7 @@ export class ConversationManager {
   }
 
   async resumeSession(msg: QqInbound, selection: string) {
-    if (this.isBusy(msg)) throw new Error("当前正在生成，请先 /stop");
+    await this.ensureIdle(msg);
     const cached = this.resumeChoices.get(sessionKey(msg));
     let path: string | undefined;
     if (/^\d+$/.test(selection) && cached && Date.now() - cached.at < 15 * 60_000) path = cached.paths[Number(selection) - 1];
@@ -489,7 +507,7 @@ export class ConversationManager {
   }
 
   async setModel(msg: QqInbound, selection: string) {
-    if (this.isBusy(msg)) throw new Error("当前正在生成，请先 /stop");
+    await this.ensureIdle(msg);
     const { session, models } = await this.modelInfo(msg);
     const model = /^\d+$/.test(selection) ? models[Number(selection) - 1] : models.find((item) => `${item.provider}/${item.id}` === selection || item.id === selection);
     if (!model) throw new Error("模型不存在，请重新发送 /model 查看列表");
@@ -501,17 +519,16 @@ export class ConversationManager {
     return { session, levels: session.getAvailableThinkingLevels(), current: session.thinkingLevel };
   }
 
-  setThinking(msg: QqInbound, level: string) {
-    if (this.isBusy(msg)) throw new Error("当前正在生成，请先 /stop");
-    return this.session(msg).then((session) => {
-      const normalized = level.toLowerCase();
-      if (!session.getAvailableThinkingLevels().includes(normalized as any)) throw new Error("当前模型不支持该思考强度");
-      session.setThinkingLevel(normalized as any); return session.thinkingLevel;
-    });
+  async setThinking(msg: QqInbound, level: string) {
+    await this.ensureIdle(msg);
+    const session = await this.session(msg);
+    const normalized = level.toLowerCase();
+    if (!session.getAvailableThinkingLevels().includes(normalized as any)) throw new Error("当前模型不支持该思考强度");
+    session.setThinkingLevel(normalized as any); return session.thinkingLevel;
   }
 
-  setWorkspace(msg: QqInbound, path: string) {
-    if (this.isBusy(msg)) throw new Error("当前正在生成，请先 /stop");
+  async setWorkspace(msg: QqInbound, path: string) {
+    await this.ensureIdle(msg);
     if (!isAbsolute(path)) throw new Error("请使用绝对路径");
     const target = resolve(path);
     if (!existsSync(target) || !statSync(target).isDirectory()) throw new Error("目录不存在或不是文件夹");
@@ -531,16 +548,24 @@ export class ConversationManager {
     return { session, workspace: this.workspaceFor(msg), usage };
   }
 
+  async usage(msg: QqInbound) {
+    const session = await this.session(msg);
+    return session.getSessionStats();
+  }
+
   private async contentForPrompt(msg: QqInbound): Promise<{ text: string; images: PromptImage[] }> {
-    if (!msg.attachments?.length) return { text: msg.content, images: [] };
-    if (!this.attachmentReader) return { text: `${msg.content}\n\n用户发送了 ${msg.attachments.length} 个附件，但当前会话未配置附件读取。`, images: [] };
+    const restored = this.formAnswerMailbox?.take(sessionKey(msg)) || [];
+    const restoredText = restored.length ? `用户此前对未完成表单的回答：${restored.map((item) => item.answers.join("、")).join("；")}` : "";
+    const baseText = [restoredText, msg.content].filter(Boolean).join("\n\n");
+    if (!msg.attachments?.length) return { text: baseText, images: [] };
+    if (!this.attachmentReader) return { text: `${baseText}\n\n用户发送了 ${msg.attachments.length} 个附件，但当前会话未配置附件读取。`, images: [] };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const prepared = await Promise.race([
         prepareAttachments(msg.attachments, this.attachmentReader),
         new Promise<{ text: string; images: PromptImage[] }>((resolve) => { timer = setTimeout(() => resolve({ text: "附件处理超时。", images: [] }), 180_000); }),
       ]);
-      return { text: [msg.content, prepared.text].filter(Boolean).join("\n\n"), images: prepared.images };
+      return { text: [baseText, prepared.text].filter(Boolean).join("\n\n"), images: prepared.images };
     } finally { if (timer) clearTimeout(timer); }
   }
 
@@ -592,6 +617,13 @@ export class ConversationManager {
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Pi 处理超时（${this.config.promptTimeoutSec} 秒），已中止`)), this.config.promptTimeoutSec * 1000); });
     try {
       await Promise.race([session.prompt(text, { images }), timeout]);
+      const stats = session.getSessionStats();
+      const previous = key ? this.lastUsage.get(key) : undefined;
+      const current = { input: stats.tokens.input, output: stats.tokens.output, cacheRead: stats.tokens.cacheRead, cacheWrite: stats.tokens.cacheWrite, cost: stats.cost };
+      if (key) {
+        this.lastUsage.set(key, current);
+        logEvent("usage.run", { session: key, input: current.input - (previous?.input || 0), output: current.output - (previous?.output || 0), cacheRead: current.cacheRead - (previous?.cacheRead || 0), cacheWrite: current.cacheWrite - (previous?.cacheWrite || 0), cost: current.cost - (previous?.cost || 0) });
+      }
       return session.getLastAssistantText() || "（Pi 未返回文本）";
     } finally {
       unsubscribe?.();

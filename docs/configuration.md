@@ -16,7 +16,7 @@
 - `groupTools`：群 OpenID 到工具数组的映射。
 - `denyTools`：全局禁用工具。
 - `dangerousConfirm`：危险 Bash 命令是否要求用户确认，默认 `true`。
-- `quoteReplies`：是否使用原生引用回复，默认 `true`。
+- `quoteReplies`：是否使用原生引用回复，默认 `false`；开启后也只对用户显式引用的消息生效。
 - `verifyMarkdownImages`：Markdown 图片转存失败时是否中断发送，默认 `true`。
 - `allowMentionAll`：是否允许 @全体成员，默认 `false`；需要机器人是群管理员且每群每天一次。
 
@@ -39,7 +39,7 @@
 - `autoStart`：是否安装登录自启动。
 - `workspace`：Pi 工作区绝对路径。macOS/Linux 使用 `/...`，Windows 使用 `C:\...`。
 - `promptTimeoutSec`：单次生成超时。
-- `progressNotifySec`：长任务文字进度提醒间隔。
+- `progressNotifySec`：首次进度提醒固定为 30 秒，后续按此间隔重复，默认 60 秒；提示包含已用时间，并在超时前 30 秒预警。
 - `maxQueuedMessages`：每会话排队上限。
 - `maxReplyChunks`：单次回复最大分片数。
 - `replyFormat`：`markdown` 或 `text`。

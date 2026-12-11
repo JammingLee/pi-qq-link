@@ -8,6 +8,7 @@ import type { QqKeyboard } from "./interactions.ts";
 import { MAX_ATTACHMENT_BYTES } from "./attachments.ts";
 import { logEvent } from "./logger.ts";
 import { RateLimiter, rateLimitPolicy } from "./rate-limit.ts";
+import { ApiCircuitBreaker } from "./api-circuit.ts";
 
 export type ClientEvents = {
   status: [state: "connecting" | "ready" | "disconnected" | "error", detail?: string];
@@ -28,6 +29,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
   private uploadJobs = new Map<string, { uploadId: string; blockSize: number; parts: any[]; completed: Set<number> }>();
   private materialCache = new Map<string, { url: string; imageId: string; previewUrl: string; ttl: number }>();
   private limiter = new RateLimiter();
+  private circuit = new ApiCircuitBreaker();
   private token = "";
   private tokenPromise?: Promise<string>;;
   private expiresAt = 0;
@@ -36,6 +38,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
   private stopped = true;
   private attempt = 0;
   private lastSeq = 0;
+  private lastHeartbeatAck = 0;
   private sessionId = "";
   private status: "connecting" | "ready" | "disconnected" | "error" = "disconnected";
 
@@ -50,9 +53,13 @@ export class QqClient extends EventEmitter<ClientEvents> {
     let body: unknown;
     if (typeof init.body === "string") { try { body = JSON.parse(init.body); } catch {} }
     const policy = rateLimitPolicy(url, body);
+    const circuitKey = url.includes("getAppAccessToken") ? "auth" : url.includes("stream_messages") ? "stream" : url.includes("/interactions/") ? "interaction" : url.includes("/messages") ? "message" : "default";
     for (let attempt = 0; ; attempt++) {
+      await this.circuit.wait(circuitKey);
       await this.limiter.wait(policy);
       const response = await this.fetcher(url, init);
+      if (response.ok) this.circuit.success(circuitKey);
+      else this.circuit.failure(circuitKey);
       const retryAfter = Number(response.headers.get("retry-after") || 0);
       let streamLimited = false;
       if (url.includes("stream_messages")) {
@@ -146,13 +153,25 @@ export class QqClient extends EventEmitter<ClientEvents> {
     if (data.op === 10) {
       const interval = Number(data.d?.heartbeat_interval || 45_000);
       if (this.heartbeat) clearInterval(this.heartbeat);
-      this.heartbeat = setInterval(() => { if (send()) this.socket?.send(JSON.stringify({ op: 1, d: this.lastSeq })); }, interval);
+      this.lastHeartbeatAck = Date.now();
       const resume = Boolean(this.sessionId);
+      logEvent("connection.identify", { resume, sessionId: this.sessionId || undefined, lastSeq: this.lastSeq });
+      this.heartbeat = setInterval(() => {
+        if (!send()) return;
+        if (Date.now() - this.lastHeartbeatAck > interval * 2) {
+          logEvent("connection.heartbeat_timeout", { interval, lastAckMs: Date.now() - this.lastHeartbeatAck });
+          this.socket?.close(4000, "Heartbeat timeout");
+          return;
+        }
+        this.socket?.send(JSON.stringify({ op: 1, d: this.lastSeq }));
+      }, interval);
       this.socket?.send(JSON.stringify(resume ? { op: 6, d: {
         token: `QQBot ${token}`, session_id: this.sessionId, seq: this.lastSeq,
       } } : { op: 2, d: {
         token: `QQBot ${token}`, intents: (1 << 25) | (1 << 26), shard: [0, 1], properties: { $os: process.platform, $browser: "pi-qq-link", $device: "pi" },
       } }));
+    } else if (data.op === 11) {
+      this.lastHeartbeatAck = Date.now();
     } else if (data.op === 0 && data.t === "READY") {
       this.sessionId = String(data.d?.session_id || "");
       this.attempt = 0;
@@ -177,6 +196,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
         else if (!reason) this.emit("message", msg);
       }
     } else if (data.op === 9) {
+      logEvent("connection.invalid_session", { lastSeq: this.lastSeq });
       this.sessionId = "";
       this.lastSeq = 0;
       this.socket?.close(4008, "Invalid session");
@@ -198,15 +218,28 @@ export class QqClient extends EventEmitter<ClientEvents> {
   async streamReply(msg: QqInbound, content: string, index: number, seq: number, streamMsgId?: string, state: 1 | 10 = 1): Promise<string> {
     if (msg.kind !== "c2c") throw new Error("QQ 流式消息仅支持单聊");
     const token = await this.getToken();
-    const response = await this.request(`${this.apiBase}/v2/users/${encodeURIComponent(msg.conversationOpenid)}/stream_messages`, {
-      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ input_mode: "replace", input_state: state, index, content_type: "markdown", content_raw: content, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}), ...(streamMsgId ? { stream_msg_id: streamMsgId } : {}) }),
-      signal: AbortSignal.timeout(20_000),
-    });
-    const data: any = await response.json().catch(() => ({}));
-    if (!response.ok || !data.id || (data.err_code !== undefined && Number(data.err_code) !== 0)) throw new Error(`QQ stream reply failed (HTTP ${response.status}, code ${data.err_code ?? data.code ?? "none"}, message ${data.message || data.msg || "none"}, trace ${data.trace_id || "none"})`);
-    this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(data.id));
-    return String(data.id);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let response: Response;
+      try {
+        response = await this.request(`${this.apiBase}/v2/users/${encodeURIComponent(msg.conversationOpenid)}/stream_messages`, {
+          method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
+          body: JSON.stringify({ input_mode: "replace", input_state: state, index, content_type: "markdown", content_raw: content, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}), ...(streamMsgId ? { stream_msg_id: streamMsgId } : {}) }),
+          signal: AbortSignal.timeout(20_000),
+        });
+      } catch (error) {
+        if (state === 10 && attempt === 0) { await sleep(300); continue; }
+        throw error;
+      }
+      const data: any = await response.json().catch(() => ({}));
+      if (response.ok && data.id && (data.err_code === undefined || Number(data.err_code) === 0)) {
+        this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(data.id));
+        return String(data.id);
+      }
+      const error = new Error(`QQ stream reply failed (HTTP ${response.status}, code ${data.err_code ?? data.code ?? "none"}, message ${data.message || data.msg || "none"}, trace ${data.trace_id || "none"})`);
+      if (state === 10 && attempt === 0 && response.status >= 500) { await sleep(300); continue; }
+      throw error;
+    }
+    throw new Error("QQ stream final retry exhausted");
   }
 
   async reply(msg: QqInbound, text: string, seq: number, keyboard?: QqKeyboard, markdown = false): Promise<void> {
@@ -423,12 +456,15 @@ export class QqClient extends EventEmitter<ClientEvents> {
   }
 
   async recallStream(msg: QqInbound, messageId: string): Promise<boolean> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try { await this.recall(msg, messageId); return true; }
-      catch (error) { if (attempt === 2) { logEvent("message.stream_recall_failed", { messageId, error: error instanceof Error ? error.message : String(error) }); return false; } }
-      await sleep(400 * 2 ** attempt);
+    // QQ stream IDs are UUIDs, while the recall endpoint accepts ROBOT...
+    // message IDs. Calling recall with a stream ID only produces failed API
+    // requests and can trigger platform abuse warnings.
+    if (!/^ROBOT/i.test(messageId)) {
+      logEvent("message.stream_recall_skipped", { messageId, reason: "stream_id_not_recallable" });
+      return false;
     }
-    return false;
+    try { await this.recall(msg, messageId); return true; }
+    catch (error) { logEvent("message.stream_recall_failed", { messageId, error: error instanceof Error ? error.message : String(error) }); return false; }
   }
 
   stop() {

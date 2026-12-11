@@ -10,10 +10,11 @@
 - 原生引用回复、QQ 素材管理、图文卡片、Markdown 图片校验、@用户和受控 @全体成员。
 - 按钮、快捷菜单、消息反馈、清空会话等互动事件。
 - 按钮凭证跨重启保留；按钮异常时可回复选项文字或编号。
-- 流式失败时会重试撤回不完整消息；撤回失败则先提示“上一条流式回复不完整，请以下一条完整回复为准”。完整降级回复使用纯文本，避免显示原始 Markdown 符号；连续失败会临时关闭流式。
+- 流式失败后会尝试撤回可撤回的消息；UUID 流式 ID 不会调用撤回接口，撤回失败则先提示更正并使用纯文本完整回复，避免原始 Markdown 符号和接口失败告警。
 - API 全局限频、429/流式限流退避和流式失败降级。
 - 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
-- Markdown 回复、单聊流式输出、输入中状态、骨架状态和快捷按钮。
+- Markdown 回复、输入中状态、30 秒进度提示和完整分段输出；流式正文默认关闭，可按需开启。
+- 流式回复等待首个真实内容后再开始，分片按至少 120 字符/600ms 合并；结束片瞬态失败会重试一次。
 - 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析。
 - 图片、视频、语音、文件发送，支持最大 200 MB 分片上传。
 - Edge TTS 语音回复。
@@ -22,6 +23,9 @@
 - 全局会话搜索、机器人消息撤回。
 - 用户/群工具白名单、全局禁用工具和危险 Bash 命令确认。
 - 结构化、脱敏日志和端到端冒烟测试。
+- 统一任务状态、进度消息串行发送、超时前预警和 `/new` 自动停止当前生成。
+- 任务/表单/互动状态持久化，WebSocket 心跳超时检测，QQ 远端默认禁用子代理工具。
+- 全 API 熔断、Token/费用统计、安全审计和真机回归矩阵。
 
 ## 一条命令安装
 
@@ -53,13 +57,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.2.2
+pi install npm:pi-qq-link@1.3.0
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.2.2
+pi install git:github.com/JammingLee/pi-qq-link@v1.3.0
 ```
 
 从源码开发：
@@ -124,17 +128,17 @@ Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `
   "allowedTools": ["read", "grep", "find", "ls"],
   "workspace": "/absolute/path/to/pi-qq-workspace",
   "promptTimeoutSec": 300,
-  "progressNotifySec": 30,
+  "progressNotifySec": 60,
   "maxQueuedMessages": 5,
-  "maxReplyChunks": 4,
+  "maxReplyChunks": 3,
   "replyFormat": "markdown",
-  "streamReplies": true,
+  "streamReplies": false,
   "quickActions": false,
   "userTools": {},
   "groupTools": {},
   "denyTools": [],
   "dangerousConfirm": true,
-  "quoteReplies": true,
+  "quoteReplies": false,
   "verifyMarkdownImages": true,
   "allowMentionAll": false
 }
@@ -168,7 +172,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 
 | 命令 | 作用 |
 | --- | --- |
-| `/new` | 新建当前 Pi 会话 |
+| `/new` | 停止当前生成并新建 Pi 会话 |
 | `/resume` | 每页 4 条单列显示历史会话，带上一页/下一页 |
 | `/resume page <页号>` | 翻到指定页 |
 | `/resume <编号>` | 恢复会话 |
@@ -177,6 +181,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 | `/thinking` | 查看 / 切换思考强度 |
 | `/workspace` | 查看 / 切换工作区 |
 | `/status` | 查看后台、模型、上下文和生成状态 |
+| `/usage` | 查看会话 Token、工具调用和累计费用 |
 | `/stop` | 停止当前生成 |
 | `/actions` | 显示继续、停止、新会话、状态按钮 |
 | `/form [邮箱\|手机号\|数字]` | 打开校验表单 |
@@ -227,7 +232,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.2.2
+pi install npm:pi-qq-link@1.3.0
 ```
 
 ## 卸载

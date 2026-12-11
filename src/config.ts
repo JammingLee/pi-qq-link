@@ -37,7 +37,7 @@ export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
-  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 30, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", streamReplies: false, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
 };
 
 function list(value: unknown): string[] {
@@ -95,17 +95,17 @@ export function loadConfig(): BridgeConfig | null {
     allowedTools: list(disk.allowedTools ?? READ_ONLY_TOOLS),
     workspace: String(disk.workspace || DEFAULT_WORKSPACE),
     promptTimeoutSec: num(disk.promptTimeoutSec, 300, 10, 3600),
-    progressNotifySec: num(disk.progressNotifySec, 30, 0, 3600),
+    progressNotifySec: num(disk.progressNotifySec, 60, 0, 3600),
     maxQueuedMessages: num(disk.maxQueuedMessages, 5, 1, 20),
-    maxReplyChunks: num(disk.maxReplyChunks, 4, 1, 5),
+    maxReplyChunks: num(disk.maxReplyChunks, 3, 1, 5),
     replyFormat: disk.replyFormat === "text" ? "text" : "markdown",
-    streamReplies: disk.streamReplies !== false,
+    streamReplies: disk.streamReplies === true,
     quickActions: disk.quickActions === true,
     userTools: objectListMap(disk.userTools),
     groupTools: objectListMap(disk.groupTools),
     denyTools: list(disk.denyTools || []),
     dangerousConfirm: disk.dangerousConfirm !== false,
-    quoteReplies: disk.quoteReplies !== false,
+    quoteReplies: disk.quoteReplies === true,
     verifyMarkdownImages: disk.verifyMarkdownImages !== false,
     allowMentionAll: disk.allowMentionAll === true,
   };
