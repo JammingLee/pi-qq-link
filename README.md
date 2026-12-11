@@ -58,13 +58,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.4.1
+pi install npm:pi-qq-link@1.4.2
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.4.1
+pi install git:github.com/JammingLee/pi-qq-link@v1.4.2
 ```
 
 从源码开发：
@@ -237,7 +237,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.4.1
+pi install npm:pi-qq-link@1.4.2
 ```
 
 ## 卸载

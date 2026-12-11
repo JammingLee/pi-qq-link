@@ -721,7 +721,9 @@ export default function qqBridge(pi: ExtensionAPI) {
         authorOpenid: interaction.authorOpenid, conversationOpenid: interaction.conversationOpenid,
         content: "", timestamp: interaction.timestamp, messageType: 0, messageSeq: "", interactionId: interaction.id, attachments: [],
       };
-      void client.respondInteraction(interaction.id, 0).catch((error) => logEvent("message.interaction_ack_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
+      if (interaction.type === 11 || interaction.type === 12) {
+        void client.respondInteraction(interaction.id, 0).catch((error) => logEvent("message.interaction_ack_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
+      }
       if (!interactionDedupe.claim(interaction.id)) {
         logEvent("message.interaction_duplicate", { interactionId: interaction.id, type: interaction.type });
         return;
