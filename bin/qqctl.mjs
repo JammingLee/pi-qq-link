@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { daemonStatus, restartDaemon, setAutostart, startDaemon, stopDaemon } from "../dist/control.js";
 import { CONFIG_DIR } from "../dist/config.js";
-import { dependencyReport } from "../dist/dependencies.js";
+import { buildDoctorReport } from "../dist/doctor.js";
 
 const [command = "status"] = process.argv.slice(2);
 try {
@@ -20,7 +20,7 @@ try {
     }
     case "install": { const service = await setAutostart(true); console.log(`${service?.backend || "service"} installed`); break; }
     case "uninstall": { await setAutostart(false); await stopDaemon(); console.log("service uninstalled"); break; }
-    case "doctor": console.log(JSON.stringify({ daemon: await daemonStatus(), dependencies: dependencyReport() }, null, 2)); break;
+    case "doctor": { const report = buildDoctorReport(); console.log(JSON.stringify(report, null, 2)); if (report.status === "error") process.exitCode = 1; break; }
     case "logs": console.log(`${CONFIG_DIR}/logs`); break;
     default: console.log("Usage: qqctl start|stop|restart|status|install|uninstall|setup|version|logs|doctor");
   }
