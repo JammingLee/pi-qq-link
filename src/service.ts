@@ -72,6 +72,10 @@ function systemdArgument(value: string): string {
   return `"${systemdEscape(value)}"`;
 }
 
+function systemdPath(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll(" ", "\\x20").replaceAll("%", "%%");
+}
+
 export function renderSystemdUnit(options: { node: string; supervisor: string; home: string; path: string; logDir: string }): string {
   return `[Unit]
 Description=Pi QQ Link bridge
@@ -80,7 +84,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=${systemdArgument(options.home)}
+WorkingDirectory=${systemdPath(options.home)}
 ExecStart=${systemdArgument(options.node)} ${systemdArgument(options.supervisor)}
 Environment=${systemdArgument(`PATH=${options.path}`)}
 Environment=${systemdArgument("PI_QQ_SUPERVISOR=1")}
