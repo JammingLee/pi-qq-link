@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ignored = new Set(["node_modules", ".git", "venv", "tessdata", "models", "files", "backup", "logs"]);
-const forbiddenNames = new Set(["config.json", "state.json", "runtime.json", "gateway.json", "reminders.json", "buttons.json", "uploads.json", ".env"]);
+const forbiddenNames = new Set(["config.json", "state.json", "runtime.json", "gateway.json", "reminders.json", "buttons.json", "tasks.json", "forms.json", "form-answers.json", "interactions.json", "uploads.json", ".env"]);
 const localConfig = join(homedir(), ".pi", "agent", "qq", "config.json");
 const privateValues = new Set();
 

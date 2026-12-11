@@ -15,6 +15,40 @@ export type QqButton = {
 type Pending = { key: string; action: "model" | "thinking" | "resume" | "resume_page" | "continue" | "stop" | "new" | "status" | "answer"; value: string; expiresAt: number };
 const ACTIONS = new Set<Pending["action"]>(["model", "thinking", "resume", "resume_page", "continue", "stop", "new", "status", "answer"]);
 
+export class InteractionDedupe {
+  private seen = new Map<string, number>();
+  private readonly statePath?: string;
+
+  constructor(statePath?: string) { this.statePath = statePath; this.load(); }
+
+  claim(id: string, now = Date.now()): boolean {
+    if (!id) return false;
+    for (const [key, at] of this.seen) if (now - at > 86_400_000) this.seen.delete(key);
+    if (this.seen.has(id)) return false;
+    this.seen.set(id, now);
+    this.save();
+    return true;
+  }
+
+  private load() {
+    if (!this.statePath || !existsSync(this.statePath)) return;
+    try {
+      const value = JSON.parse(readFileSync(this.statePath, "utf8"));
+      for (const [id, at] of Object.entries(value.seen || {})) if (Number.isFinite(at)) this.seen.set(id, Number(at));
+    } catch { /* corrupt dedupe cache must not block startup */ }
+  }
+
+  private save() {
+    if (!this.statePath) return;
+    try {
+      mkdirSync(dirname(this.statePath), { recursive: true, mode: 0o700 });
+      const temp = `${this.statePath}.${process.pid}.tmp`;
+      writeFileSync(temp, JSON.stringify({ version: 1, seen: Object.fromEntries(this.seen) }, null, 2) + "\n", { mode: 0o600 });
+      renameSync(temp, this.statePath);
+    } catch { /* dedupe persistence is best-effort */ }
+  }
+}
+
 export class CommandButtons {
   private pending = new Map<string, Pending>();
   private statePath?: string;

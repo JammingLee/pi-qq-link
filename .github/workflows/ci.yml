@@ -25,3 +25,6 @@ jobs:
       - run: npm run test:e2e -- --ci
       - run: node scripts/check-sensitive.mjs
       - run: node scripts/check-package.mjs
+      - run: npm run check:service
+      - run: npm run test:regression
+      - run: npm run check:release-docs
