@@ -26,6 +26,7 @@
 - 统一任务状态、进度消息串行发送、超时前预警和 `/new` 自动停止当前生成。
 - 任务/表单/互动状态持久化，WebSocket 心跳超时检测，QQ 远端默认禁用子代理工具。
 - 全 API 熔断、Token/费用统计、安全审计和真机回归矩阵。
+- 内容感知排版：auto/mobile/desktop/text/markdown，可通过 `/layout` 切换。
 
 ## 一条命令安装
 
@@ -57,13 +58,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.3.4
+pi install npm:pi-qq-link@1.4.0
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.3.4
+pi install git:github.com/JammingLee/pi-qq-link@v1.4.0
 ```
 
 从源码开发：
@@ -132,6 +133,7 @@ Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `
   "maxQueuedMessages": 5,
   "maxReplyChunks": 3,
   "replyFormat": "markdown",
+  "replyLayout": "auto",
   "streamReplies": true,
   "quickActions": false,
   "userTools": {},
@@ -184,6 +186,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 | `/status` | 查看后台、模型、上下文和生成状态 |
 | `/usage` | 查看会话 Token、工具调用和累计费用 |
 | `/stream on\|off\|status` | 开关官方实验性流式回复（仅私聊） |
+| `/layout auto\|mobile\|desktop\|text\|markdown` | 切换内容感知排版（仅私聊） |
 | `/stop` | 停止当前生成 |
 | `/actions` | 显示继续、停止、新会话、状态按钮 |
 | `/form [邮箱\|手机号\|数字]` | 打开校验表单 |
@@ -234,7 +237,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.3.4
+pi install npm:pi-qq-link@1.4.0
 ```
 
 ## 卸载

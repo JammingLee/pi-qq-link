@@ -16,6 +16,7 @@ export type BridgeConfig = {
   maxQueuedMessages: number;
   maxReplyChunks: number;
   replyFormat: "markdown" | "text";
+  replyLayout: "auto" | "mobile" | "desktop" | "text" | "markdown";
   streamReplies: boolean;
   quickActions: boolean;
   userTools: Record<string, string[]>;
@@ -37,7 +38,7 @@ export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
-  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
 };
 
 function list(value: unknown): string[] {
@@ -99,6 +100,7 @@ export function loadConfig(): BridgeConfig | null {
     maxQueuedMessages: num(disk.maxQueuedMessages, 5, 1, 20),
     maxReplyChunks: num(disk.maxReplyChunks, 3, 1, 5),
     replyFormat: disk.replyFormat === "text" ? "text" : "markdown",
+    replyLayout: ["auto", "mobile", "desktop", "text", "markdown"].includes(String(disk.replyLayout)) ? disk.replyLayout as BridgeConfig["replyLayout"] : "auto",
     streamReplies: disk.streamReplies !== false,
     quickActions: disk.quickActions === true,
     userTools: objectListMap(disk.userTools),
@@ -117,8 +119,9 @@ export function loadConfig(): BridgeConfig | null {
   if (runtime.promptTimeoutSec !== undefined) config.promptTimeoutSec = num(runtime.promptTimeoutSec, 300, 10, 3600);
   if (runtime.progressNotifySec !== undefined) config.progressNotifySec = num(runtime.progressNotifySec, 30, 0, 3600);
   if (runtime.maxQueuedMessages !== undefined) config.maxQueuedMessages = num(runtime.maxQueuedMessages, 5, 1, 20);
-  if (runtime.maxReplyChunks !== undefined) config.maxReplyChunks = num(runtime.maxReplyChunks, 4, 1, 5);
+  if (runtime.maxReplyChunks !== undefined) config.maxReplyChunks = num(runtime.maxReplyChunks, 3, 1, 5);
   if (runtime.replyFormat !== undefined) config.replyFormat = runtime.replyFormat === "text" ? "text" : "markdown";
+  if (runtime.replyLayout !== undefined && ["auto", "mobile", "desktop", "text", "markdown"].includes(runtime.replyLayout)) config.replyLayout = runtime.replyLayout;
   if (runtime.streamReplies !== undefined) config.streamReplies = runtime.streamReplies !== false;
   if (runtime.quickActions !== undefined) config.quickActions = runtime.quickActions === true;
   if (runtime.userTools) config.userTools = objectListMap(runtime.userTools);

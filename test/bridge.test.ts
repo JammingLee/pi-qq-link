@@ -30,7 +30,7 @@ const { StreamFallbackPolicy } = await import("../src/stream-policy.ts");
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
   allowedUserOpenids: ["u1"], allowedGroupOpenids: ["g1"], allowedTools: ["read"],
-  workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
 };
 const group = parseInbound("GROUP_AT_MESSAGE_CREATE", {
   id: "m1", content: " hello ", group_openid: "g1", message_type: 0,
@@ -333,6 +333,16 @@ test("stream command toggles experimental streaming only in private chat", async
   assert.match((await handleSlashCommand("stream", config, group, client, manager)) || "", /仅限/);
   assert.match((await handleSlashCommand("stream off", config, c2c, client, manager)) || "", /已更新 streamReplies/);
   assert.equal(loadConfig()?.streamReplies, false);
+});
+
+test("layout command switches content-aware formatting", async () => {
+  const manager = {} as InstanceType<typeof ConversationManager>;
+  const client = { reply: async () => {} } as unknown as InstanceType<typeof QqClient>;
+  assert.match((await handleSlashCommand("layout", config, c2c, client, manager)) || "", /当前排版/);
+  assert.match((await handleSlashCommand("layout mobile", config, c2c, client, manager)) || "", /已更新 replyLayout/);
+  assert.equal(loadConfig()?.replyLayout, "mobile");
+  assert.match((await handleSlashCommand("layout", config, group, client, manager)) || "", /仅限/);
+  assert.match((await handleSlashCommand("layout auto", config, c2c, client, manager)) || "", /已更新 replyLayout/);
 });
 
 test("name command reads and updates the current session name", async () => {

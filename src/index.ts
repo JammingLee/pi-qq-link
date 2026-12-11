@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { existsSync, statSync } from "node:fs";
 import { loadConfig, saveConfig, readRuntimeState, writeRuntimeState, READ_ONLY_TOOLS, CONFIG_DIR, type BridgeConfig } from "./config.ts";
 import { QqClient } from "./qq-client.ts";
-import { ConversationManager, chunkReply, chunkMarkdownReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
+import { ConversationManager, chunkReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
 import type { QqInbound } from "./security.ts";
 import { sessionKey } from "./security.ts";
 import { CommandButtons, InteractionDedupe } from "./interactions.ts";
@@ -17,6 +17,7 @@ import { QQFormManager } from "./forms.ts";
 import { FormStore, FormAnswerMailbox } from "./form-store.ts";
 import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy } from "./stream-policy.ts";
 import { SerialOutputQueue, TaskStateMachine } from "./task-state.ts";
+import { renderLayout, type LayoutMode } from "./layout.ts";
 
 const RESUME_PAGE_SIZE = 4;
 
@@ -180,6 +181,13 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
         const id = await client.recall(msg, arg || undefined);
         return `已撤回机器人消息：${id}`;
       }
+      case "layout": {
+        if (msg.kind !== "c2c") return "/layout 仅限与机器人私聊使用。";
+        const mode = arg.toLowerCase();
+        if (!mode) return `当前排版：${config.replyLayout}`;
+        if (!["auto", "mobile", "desktop", "text", "markdown"].includes(mode)) return "用法：/layout auto|mobile|desktop|text|markdown";
+        return updateRuntimeConfig(`replyLayout ${mode}`, config, msg);
+      }
       case "stream": {
         if (msg.kind !== "c2c") return "/stream 仅限与机器人私聊使用。";
         const mode = arg.toLowerCase();
@@ -253,6 +261,7 @@ export function formatHelp(config: BridgeConfig) {
     "**配置与帮助**",
     "/config - 查看运行时配置（仅私聊）",
     "/stream on|off|status - 开关官方实验性流式回复（仅私聊）",
+    "/layout auto|mobile|desktop|text|markdown - 切换回复排版（仅私聊）",
     "/config <key> <value> - 修改配置（仅私聊）",
     "/config clear [key|all] - 清除运行时覆盖（仅私聊）",
     "/commands - 查看完整命令列表；/help 同义",
@@ -294,7 +303,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     }
     writeRuntimeState(runtime); Object.assign(config, loadConfig()!); return "已清除运行时配置覆盖。";
   }
-  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll"]);
+  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "replyLayout", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll"]);
   if (!allowed.has(key)) return `不支持的配置项：${key}`;
   if (!value) return `请提供值，例如 /config ${key} ...`;
   let parsed: unknown = value;
@@ -311,6 +320,9 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     if (!existsSync(value) || !statSync(value).isDirectory()) return "工作区目录不存在或不是文件夹。";
   } else if (key === "replyFormat") {
     if (value !== "markdown" && value !== "text") return "replyFormat 只能是 markdown 或 text。";
+    parsed = value;
+  } else if (key === "replyLayout") {
+    if (!["auto", "mobile", "desktop", "text", "markdown"].includes(value)) return "replyLayout 只能是 auto、mobile、desktop、text 或 markdown。";
     parsed = value;
   } else if (key === "streamReplies") {
     if (value !== "true" && value !== "false") return "streamReplies 只能是 true 或 false。";
@@ -655,11 +667,13 @@ export default function qqBridge(pi: ExtensionAPI) {
             return;
           }
         }
-        const allChunks = fallbackPlainText || config.replyFormat === "text" ? chunkReply(answer) : chunkMarkdownReply(answer);
+        const rendered = fallbackPlainText ? { chunks: chunkReply(answer), markdown: false, decision: { mode: "text" as LayoutMode, markdown: false, reason: "stream-fallback" } } : renderLayout(answer, config.replyLayout);
+        const allChunks = rendered.chunks;
         const chunks = allChunks.slice(0, config.maxReplyChunks);
         if (allChunks.length > chunks.length && chunks[0]) chunks[chunks.length - 1] += "\n（内容较长，已截断）";
         conversations.dedupe.checkpointAnswer(msg, chunks);
-        await deliver(msg, chunks, fallbackPlainText ? undefined : config.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && config.replyFormat === "markdown");
+        logEvent("message.layout", { messageId: msg.messageId, mode: rendered.decision.mode, markdown: rendered.markdown, reason: rendered.decision.reason, chunks: chunks.length });
+        await deliver(msg, chunks, fallbackPlainText ? undefined : config.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && rendered.markdown);
         taskStates.update(taskKey, "completed");
         logEvent("task.completed", { messageId: msg.messageId, durationMs: Date.now() - startedAt });
       }, async (message) => {
