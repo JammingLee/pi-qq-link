@@ -96,7 +96,7 @@ journalctl --user -u pi-qq-link -n 100
 
 ## 健康检查与用量
 
-`qqctl doctor` 现在会输出 `ok/warning/error`，覆盖服务、网关、持久化文件、磁盘、权限、密钥年龄和最近 API 错误。QQ 内使用 `/usage` 查看会话 Token、工具调用和累计费用。
+`qqctl doctor` 现在会输出 `ok/warning/error`，覆盖服务、网关、持久化文件、磁盘、权限、密钥年龄和最近 API 错误。`1.3.3` 起，autostart/systemd 是否安装不再影响运行时健康判定；Docker 或 manual Supervisor 部署只要网关心跳正常即为 `ok`。QQ 内使用 `/usage` 查看会话 Token、工具调用和累计费用。
 
 ## API 熔断
 

@@ -11,6 +11,22 @@ function validJson(path: string): boolean {
   try { JSON.parse(readFileSync(path, "utf8")); return true; } catch { return false; }
 }
 
+export type DoctorHealthInput = {
+  config: boolean;
+  gatewayFresh: boolean;
+  qqReady: boolean;
+  persistence: boolean;
+  disk: boolean;
+  recentErrors: number;
+  secretAgeDays: number | null;
+};
+
+export function classifyDoctorHealth(input: DoctorHealthInput): "ok" | "warning" | "error" {
+  const failed = !input.config || !input.gatewayFresh || !input.persistence || !input.disk;
+  const warning = !input.qqReady || input.recentErrors > 5 || (input.secretAgeDays !== null && input.secretAgeDays > 90);
+  return failed ? "error" : warning ? "warning" : "ok";
+}
+
 export function buildDoctorReport() {
   const config = loadConfig();
   const service = serviceInfo();
@@ -23,7 +39,7 @@ export function buildDoctorReport() {
   const secretAgeDays = existsSync(CONFIG_PATH) ? Math.floor((Date.now() - statSync(CONFIG_PATH).mtimeMs) / 86_400_000) : null;
   const checks = {
     config: Boolean(config),
-    serviceInstalled: service.installed,
+    autostartInstalled: service.installed,
     serviceActive: service.active || Boolean(gateway),
     gatewayFresh: Boolean(freshGateway()),
     qqReady: Boolean(gateway?.qq.ready),
@@ -31,12 +47,15 @@ export function buildDoctorReport() {
     disk: freeBytes > 1024 ** 3,
     recentErrors,
   };
-  const failed = !checks.config || !checks.serviceInstalled || !checks.gatewayFresh || !checks.persistence || !checks.disk;
-  const warning = !checks.qqReady || recentErrors > 5 || (secretAgeDays !== null && secretAgeDays > 90);
+  const status = classifyDoctorHealth({ ...checks, secretAgeDays });
+  const deploymentMode = service.installed ? service.backend : checks.gatewayFresh ? "manual-supervisor" : "stopped";
   return {
-    status: failed ? "error" : warning ? "warning" : "ok",
+    status,
     platform: process.platform,
+    deploymentMode,
     service,
+    checks,
+    notes: service.installed ? [] : ["Autostart is not installed; runtime health is evaluated from the Supervisor and gateway heartbeat."],
     gateway: gateway ? { ready: gateway.qq.ready, state: gateway.owner.status, lastError: gateway.qq.lastError, heartbeatAt: gateway.owner.heartbeatAt } : null,
     whitelist: config ? { users: config.allowedUserOpenids.length, groups: config.allowedGroupOpenids.length } : null,
     permissions: config ? { allowedTools: config.allowedTools, denyTools: config.denyTools, dangerousConfirm: config.dangerousConfirm } : null,
