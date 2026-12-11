@@ -324,6 +324,17 @@ test("QQ slash commands cover sessions, models, workspaces and current-generatio
   assert.deepEqual(calls, ["new", "resume:1", "thinking:high", "workspace:/tmp", "stop"]);
 });
 
+test("stream command toggles experimental streaming only in private chat", async () => {
+  const manager = {} as InstanceType<typeof ConversationManager>;
+  const client = { reply: async () => {} } as unknown as InstanceType<typeof QqClient>;
+  assert.match((await handleSlashCommand("stream", config, c2c, client, manager)) || "", /官方流式回复/);
+  assert.match((await handleSlashCommand("stream on", config, c2c, client, manager)) || "", /已更新 streamReplies/);
+  assert.equal(loadConfig()?.streamReplies, true);
+  assert.match((await handleSlashCommand("stream", config, group, client, manager)) || "", /仅限/);
+  assert.match((await handleSlashCommand("stream off", config, c2c, client, manager)) || "", /已更新 streamReplies/);
+  assert.equal(loadConfig()?.streamReplies, false);
+});
+
 test("QQ media tool detects and sends images, videos and voice", async () => {
   const dir = mkdtempSync(join(tmpdir(), "qq-media-"));
   try {

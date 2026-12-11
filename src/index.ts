@@ -176,6 +176,13 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
         const id = await client.recall(msg, arg || undefined);
         return `已撤回机器人消息：${id}`;
       }
+      case "stream": {
+        if (msg.kind !== "c2c") return "/stream 仅限与机器人私聊使用。";
+        const mode = arg.toLowerCase();
+        if (!mode) return `官方流式回复：${config.streamReplies ? "开启" : "关闭"}（实验性，可能失败）。`;
+        if (!["on", "off", "true", "false"].includes(mode)) return "用法：/stream on | /stream off | /stream status";
+        return updateRuntimeConfig(`streamReplies ${mode === "on" || mode === "true"}`, config, msg);
+      }
       case "config": return await updateRuntimeConfig(input.slice("config".length).trim(), config, msg);
       case "logs": return formatLogs(arg);
       case "start": return formatStart(await startDaemon());
@@ -240,6 +247,7 @@ export function formatHelp(config: BridgeConfig) {
     "",
     "**配置与帮助**",
     "/config - 查看运行时配置（仅私聊）",
+    "/stream on|off|status - 开关官方实验性流式回复（仅私聊）",
     "/config <key> <value> - 修改配置（仅私聊）",
     "/config clear [key|all] - 清除运行时覆盖（仅私聊）",
     "/commands - 查看完整命令列表；/help 同义",

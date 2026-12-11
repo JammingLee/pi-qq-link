@@ -39,7 +39,7 @@ npx --yes --package=pi-qq-link@latest pi-qq-link --yes
 ## 仅安装 Pi 包
 
 ```bash
-pi install npm:pi-qq-link@1.3.0
+pi install npm:pi-qq-link@1.3.1
 ```
 
 此方式不会安装 FFmpeg、Whisper、Tesseract、Poppler 或 Python 依赖。可随后运行：

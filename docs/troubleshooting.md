@@ -90,6 +90,10 @@ journalctl --user -u pi-qq-link -n 100
 
 `1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。查看 `connection.identify`、`connection.invalid_session`、`connection.heartbeat_timeout` 日志。
 
+## 官方流式可选开关
+
+`1.3.1` 起可在私聊使用 `/stream on` 开启实验性官方流式，`/stream off` 关闭，`/stream status` 查看状态。默认仍关闭；开启后遇到失败会自动降级。
+
 ## 健康检查与用量
 
 `qqctl doctor` 现在会输出 `ok/warning/error`，覆盖服务、网关、持久化文件、磁盘、权限、密钥年龄和最近 API 错误。QQ 内使用 `/usage` 查看会话 Token、工具调用和累计费用。

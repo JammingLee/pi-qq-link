@@ -57,13 +57,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.3.0
+pi install npm:pi-qq-link@1.3.1
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.3.0
+pi install git:github.com/JammingLee/pi-qq-link@v1.3.1
 ```
 
 从源码开发：
@@ -182,6 +182,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 | `/workspace` | 查看 / 切换工作区 |
 | `/status` | 查看后台、模型、上下文和生成状态 |
 | `/usage` | 查看会话 Token、工具调用和累计费用 |
+| `/stream on\|off\|status` | 开关官方实验性流式回复（仅私聊） |
 | `/stop` | 停止当前生成 |
 | `/actions` | 显示继续、停止、新会话、状态按钮 |
 | `/form [邮箱\|手机号\|数字]` | 打开校验表单 |
@@ -232,7 +233,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.3.0
+pi install npm:pi-qq-link@1.3.1
 ```
 
 ## 卸载
