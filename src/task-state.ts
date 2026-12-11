@@ -65,6 +65,14 @@ export class TaskStateMachine {
   }
 }
 
+export class TaskActivityGate {
+  private active = true;
+  private readonly isActive: () => boolean;
+  constructor(isActive: () => boolean) { this.isActive = isActive; }
+  get canSend(): boolean { return this.active && this.isActive(); }
+  cancel(): void { this.active = false; }
+}
+
 export class SerialOutputQueue {
   private tails = new Map<string, Promise<void>>();
 

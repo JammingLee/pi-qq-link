@@ -16,8 +16,10 @@ import { ReminderScheduler, reminderInbound, parseReminderTime, type Reminder } 
 import { QQFormManager } from "./forms.ts";
 import { FormStore, FormAnswerMailbox } from "./form-store.ts";
 import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy, inputNotifyAllowed, streamingAllowed } from "./stream-policy.ts";
-import { SerialOutputQueue, TaskStateMachine } from "./task-state.ts";
+import { SerialOutputQueue, TaskActivityGate, TaskStateMachine } from "./task-state.ts";
 import { renderLayout, type LayoutMode } from "./layout.ts";
+import { terminateDescendants } from "./process-tree.ts";
+import { TaskJournal } from "./task-journal.ts";
 
 const RESUME_PAGE_SIZE = 4;
 
@@ -293,7 +295,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
   if (msg.kind !== "c2c") return "/config 仅限与机器人私聊使用。";
   const runtime = readRuntimeState();
   const previous = readRuntimeState();
-  if (!args) return ["运行时配置（私聊）：", ...Object.keys(runtime.config).length ? Object.entries(runtime.config).map(([key, value]) => `${key} = ${JSON.stringify(value)}`) : ["无覆盖，全部使用 config.json"], `会话工作区覆盖: ${Object.keys(runtime.workspaces).length} 项`, "可修改：allowedUserOpenids、allowedGroupOpenids、allowedTools、workspace、promptTimeoutSec、progressNotifySec、maxQueuedMessages、maxReplyChunks、replyFormat、streamReplies、quickActions、userTools、groupTools、denyTools、dangerousConfirm"].join("\n");
+  if (!args) return ["运行时配置（私聊）：", ...Object.keys(runtime.config).length ? Object.entries(runtime.config).map(([key, value]) => `${key} = ${JSON.stringify(value)}`) : ["无覆盖，全部使用 config.json"], `会话工作区覆盖: ${Object.keys(runtime.workspaces).length} 项`, "可修改：allowedUserOpenids、allowedGroupOpenids、allowedTools、workspace、promptTimeoutSec、watchdogSec、progressNotifySec、maxQueuedMessages、maxReplyChunks、replyFormat、streamReplies、quickActions、userTools、groupTools、denyTools、dangerousConfirm"].join("\n");
   const sceneKeys = new Set(["streamReplies", "replyLayout", "progressNotifySec", "maxReplyChunks", "quickActions"]);
   const [key, ...parts] = args.split(/\s+/);
   const value = parts.join(" ");
@@ -309,7 +311,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     }
     writeRuntimeState(runtime); Object.assign(config, loadConfig()!); return "已清除运行时配置覆盖。";
   }
-  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "replyLayout", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll"]);
+  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "watchdogSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "replyLayout", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll"]);
   if (!allowed.has(key)) return `不支持的配置项：${key}`;
   if (!value) return `请提供值，例如 /config ${key} ...`;
   let parsed: unknown = value;
@@ -423,11 +425,14 @@ export default function qqBridge(pi: ExtensionAPI) {
     if (!config) { setStatus("QQ: 未配置"); return "未配置：请设置 AppID/AppSecret"; }
     stop();
     const conversations = new ConversationManager(config);
+    conversations.onWatchdog = () => terminateDescendants(process.pid, "SIGKILL");
     const buttons = new CommandButtons(join(CONFIG_DIR, "buttons.json"));
     const interactionDedupe = new InteractionDedupe(join(CONFIG_DIR, "interactions.json"));
     const streamPolicy = new StreamFallbackPolicy();
     const taskStates = new TaskStateMachine(join(CONFIG_DIR, "tasks.json"));
     const outputQueue = new SerialOutputQueue();
+    const taskJournal = new TaskJournal();
+    conversations.taskJournal = taskJournal;
     const formStore = new FormStore(join(CONFIG_DIR, "forms.json"));
     const formMailbox = new FormAnswerMailbox(join(CONFIG_DIR, "form-answers.json"));
     const forms = new QQFormManager(formStore, formMailbox);
@@ -531,11 +536,12 @@ export default function qqBridge(pi: ExtensionAPI) {
       logEvent("message.received", { messageId: msg.messageId, kind: msg.kind, authorOpenid: msg.authorOpenid, contentLength: msg.content.length, attachments: msg.attachments?.length || 0 });
       const result = conversations.enqueue(msg, async (text, session, saved, images) => {
         const startedAt = Date.now();
-        if (saved) { logEvent("message.resume_delivery", { messageId: msg.messageId, chunks: saved.length }); await deliver(msg, saved); return; }
+        if (saved) { logEvent("message.resume_delivery", { messageId: msg.messageId, chunks: saved.length }); await deliver(msg, saved); taskJournal.finish(msg, "completed"); return; }
         if (!session) throw new Error("Pi session unavailable");
         const taskKey = sessionKey(msg);
         const sceneConfig = configForScene(config, msg.kind);
         taskStates.start(taskKey, startedAt);
+        taskJournal.start(msg, startedAt);
         logEvent("task.started", { messageId: msg.messageId, session: taskKey });
         const useStream = streamingAllowed(msg, sceneConfig, !streamPolicy.canStream());
         let inputTimer: ReturnType<typeof setInterval> | undefined;
@@ -567,7 +573,9 @@ export default function qqBridge(pi: ExtensionAPI) {
         let progressTimer: ReturnType<typeof setTimeout> | undefined;
         let warningTimer: ReturnType<typeof setTimeout> | undefined;
         let progressCount = 0;
+        const progressGate = new TaskActivityGate(() => ["running", "stopping"].includes(taskStates.get(taskKey)?.phase || ""));
         const clearTaskTimers = () => {
+          progressGate.cancel();
           if (progressTimer) clearTimeout(progressTimer);
           if (warningTimer) clearTimeout(warningTimer);
           progressTimer = undefined; warningTimer = undefined;
@@ -576,14 +584,14 @@ export default function qqBridge(pi: ExtensionAPI) {
           if (sceneConfig.progressNotifySec <= 0) return;
           const delaySec = progressCount === 0 ? Math.min(30, sceneConfig.progressNotifySec) : sceneConfig.progressNotifySec;
           progressTimer = setTimeout(() => {
-            const state = taskStates.get(taskKey);
-            if (!state || !["running", "stopping"].includes(state.phase)) return;
+            if (!progressGate.canSend) return;
             const elapsed = formatElapsed(Date.now() - startedAt);
             void outputQueue.run(taskKey, async () => {
+              if (!progressGate.canSend) return;
+              logEvent("task.progress", { messageId: msg.messageId, elapsedMs: Date.now() - startedAt, intervalSec: delaySec });
               await client.reply(msg, `仍在处理中（已用 ${elapsed}）……`, conversations.dedupe.nextSeq(msg), undefined, false);
               conversations.dedupe.advance(msg);
             }).catch((error) => logEvent("task.progress_failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) }));
-            logEvent("task.progress", { messageId: msg.messageId, elapsedMs: Date.now() - startedAt, intervalSec: delaySec });
             progressCount++;
             scheduleProgress();
           }, delaySec * 1000);
@@ -592,13 +600,13 @@ export default function qqBridge(pi: ExtensionAPI) {
         scheduleProgress();
         if (config.promptTimeoutSec > 35) {
           warningTimer = setTimeout(() => {
-            const state = taskStates.get(taskKey);
-            if (!state || !["running", "stopping"].includes(state.phase)) return;
+            if (!progressGate.canSend) return;
             void outputQueue.run(taskKey, async () => {
+              if (!progressGate.canSend) return;
+              logEvent("task.timeout_warning", { messageId: msg.messageId });
               await client.reply(msg, "即将超时（约 30 秒），可发送 /stop 停止。", conversations.dedupe.nextSeq(msg), undefined, false);
               conversations.dedupe.advance(msg);
             }).catch(() => {});
-            logEvent("task.timeout_warning", { messageId: msg.messageId });
           }, (config.promptTimeoutSec - 30) * 1000);
           warningTimer.unref?.();
         }
@@ -631,6 +639,8 @@ export default function qqBridge(pi: ExtensionAPI) {
         } catch (error) {
           const phase = taskStates.get(taskKey)?.phase === "stopping" ? "stopped" : "failed";
           taskStates.update(taskKey, phase);
+          if (phase === "stopped") taskJournal.finish(msg, "stopped");
+          else taskJournal.finish(msg, "failed", error instanceof Error ? error.message : String(error));
           logEvent(phase === "stopped" ? "task.stopped" : "task.failed", { messageId: msg.messageId, error: error instanceof Error ? error.message : String(error) });
           throw error;
         } finally {
@@ -638,6 +648,7 @@ export default function qqBridge(pi: ExtensionAPI) {
           if (inputTimer) clearInterval(inputTimer);
           if (streamTimer) clearTimeout(streamTimer);
         }
+        await outputQueue.run(taskKey, async () => {});
         logEvent("message.model_completed", { messageId: msg.messageId, durationMs: Date.now() - executeStartedAt, totalDurationMs: Date.now() - startedAt });
         let fallbackPlainText = false;
         if (useStream) {
@@ -675,6 +686,7 @@ export default function qqBridge(pi: ExtensionAPI) {
             }
             logEvent("message.stream_completed", { messageId: msg.messageId, chunks: streamIndex });
             taskStates.update(taskKey, "completed");
+            taskJournal.finish(msg, "completed");
             logEvent("task.completed", { messageId: msg.messageId, durationMs: Date.now() - startedAt });
             return;
           }
@@ -687,13 +699,15 @@ export default function qqBridge(pi: ExtensionAPI) {
         logEvent("message.layout", { messageId: msg.messageId, mode: rendered.decision.mode, markdown: rendered.markdown, reason: rendered.decision.reason, chunks: chunks.length });
         await deliver(msg, chunks, fallbackPlainText ? undefined : sceneConfig.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && rendered.markdown);
         taskStates.update(taskKey, "completed");
+        taskJournal.finish(msg, "completed");
         logEvent("task.completed", { messageId: msg.messageId, durationMs: Date.now() - startedAt });
       }, async (message) => {
         qqRuntime.queuedMessages = conversations.queuedMessages;
         const taskKey = sessionKey(msg);
-        const timeout = /处理超时/.test(message);
+        const timeout = /处理超时|长时间无进展/.test(message);
         const clean = timeout ? message : `处理失败：${message}`;
         taskStates.update(taskKey, "failed");
+        taskJournal.finish(msg, "failed", message);
         logEvent("message.failed", { messageId: msg.messageId, error: message, hasCheckpoint: conversations.dedupe.hasAnswer(msg), timeout });
         if (conversations.dedupe.hasAnswer(msg)) { ctx.ui.notify(message, "error"); return; }
         const text = timeout ? `${clean}\n发送任意消息继续，或输入 /new 重新开始。` : clean;

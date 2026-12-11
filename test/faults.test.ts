@@ -11,7 +11,7 @@ import type { BridgeConfig } from "../src/config.ts";
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
   allowedUserOpenids: ["u1"], allowedGroupOpenids: ["g1"], allowedTools: ["read"],
-  workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: false, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: tmpdir(), promptTimeoutSec: 30, watchdogSec: 120, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: false, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
   scenes: { c2c: { streamReplies: false, replyLayout: "auto", progressNotifySec: 0, maxReplyChunks: 3, quickActions: false }, group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 0, maxReplyChunks: 2, quickActions: false } },
 };
 

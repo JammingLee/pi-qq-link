@@ -138,16 +138,30 @@ export class QqClient extends EventEmitter<ClientEvents> {
       let settled = false;
       const socket = new WebSocket(url);
       this.socket = socket;
+      let readyTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (error?: Error) => { if (!settled) { settled = true; if (error) reject(error); } };
-      const cleanup = () => { if (this.heartbeat) clearInterval(this.heartbeat); this.heartbeat = undefined; };
+      const cleanup = () => {
+        if (readyTimer) clearTimeout(readyTimer);
+        readyTimer = undefined;
+        if (this.heartbeat) clearInterval(this.heartbeat);
+        this.heartbeat = undefined;
+      };
+      readyTimer = setTimeout(() => {
+        finish(new Error("QQ WebSocket ready timeout"));
+        socket.close(4000, "Ready timeout");
+      }, 20_000);
       socket.addEventListener("message", (event) => {
-        try { this.handle(JSON.parse(String(event.data)), token, finish, () => socket.readyState === WebSocket.OPEN); }
+        try {
+          this.handle(JSON.parse(String(event.data)), token, finish, () => socket.readyState === WebSocket.OPEN);
+          if (this.status === "ready" && readyTimer) { clearTimeout(readyTimer); readyTimer = undefined; }
+        }
         catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
       });
-      socket.addEventListener("error", () => finish(new Error("QQ WebSocket connection error")));
+      socket.addEventListener("error", () => { finish(new Error("QQ WebSocket connection error")); socket.close(); });
       socket.addEventListener("close", (event) => {
         cleanup();
         const reason = event.reason ? `: ${event.reason.slice(0, 200)}` : "";
+        logEvent("connection.closed", { code: event.code, reason: event.reason || "" });
         finish(new Error(`QQ WebSocket closed (${event.code})${reason}`));
       });
     });
@@ -181,6 +195,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
       this.sessionId = String(data.d?.session_id || "");
       this.attempt = 0;
       this.setStatus("ready");
+      logEvent("connection.ready", { sessionId: this.sessionId });
     } else if (data.op === 0 && data.t === "INTERACTION_CREATE") {
       logEvent("interaction.received", { id: String(data.id || data.d?.id || ""), type: Number(data.d?.type || 0), scene: String(data.d?.scene || "") });
       const interaction = parseInteraction(data.t, data.d, data.id || "");

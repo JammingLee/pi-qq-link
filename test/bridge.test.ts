@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { BridgeConfig } from "../src/config.ts";
@@ -26,11 +26,13 @@ const { FormStore } = await import("../src/form-store.ts");
 const { rateLimitPolicy } = await import("../src/rate-limit.ts");
 const { pythonBin } = await import("../src/dependencies.ts");
 const { StreamFallbackPolicy, inputNotifyAllowed, streamingAllowed } = await import("../src/stream-policy.ts");
+const { TaskJournal } = await import("../src/task-journal.ts");
+const { terminateProcessTree } = await import("../src/process-tree.ts");
 
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
   allowedUserOpenids: ["u1"], allowedGroupOpenids: ["g1"], allowedTools: ["read"],
-  workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: tmpdir(), promptTimeoutSec: 30, watchdogSec: 120, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
   scenes: { c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 0, maxReplyChunks: 4, quickActions: false }, group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 0, maxReplyChunks: 2, quickActions: false } },
 };
 const group = parseInbound("GROUP_AT_MESSAGE_CREATE", {
@@ -193,14 +195,55 @@ test("queue stats exclude the active task and enforce the per-session cap", asyn
 
 test("new session stops an active run before rebuilding", async () => {
   const manager = new ConversationManager({ ...config, maxQueuedMessages: 1 });
+  let cleaned = false;
+  manager.onWatchdog = () => { cleaned = true; };
   const key = sessionKey(c2c);
   let aborted = false;
   (manager as any).activeRuns.set(key, { abort: async () => { aborted = true; (manager as any).activeRuns.delete(key); } });
   (manager as any).session = async () => ({ model: undefined, thinkingLevel: undefined, setModel: async () => {}, setThinkingLevel: () => {}, dispose: () => {} });
   await manager.newSession(c2c);
   assert.equal(aborted, true);
+  assert.equal(cleaned, true);
   assert.equal(manager.isBusy(c2c), false);
   manager.stop();
+});
+
+test("watchdog aborts a task with no progress", async () => {
+  const manager = new ConversationManager({ ...config, watchdogSec: 0.05 });
+  let aborted = false;
+  const session: any = {
+    subscribe: () => () => {},
+    prompt: () => new Promise(() => {}),
+    abort: async () => { aborted = true; },
+    isStreaming: true,
+    getSessionStats: () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, cost: 0 }),
+    getLastAssistantText: () => "",
+  };
+  await assert.rejects(manager.execute("wait", session, { ...c2c, messageId: "watchdog-test" }), /长时间无进展/);
+  assert.equal(aborted, true);
+  manager.stop();
+});
+
+test("task journal marks running work interrupted after restart", () => {
+  const path = join(testRoot, "task-journal.json");
+  const journal = new TaskJournal(path);
+  const msg = { ...c2c, messageId: "journal-test" };
+  journal.start(msg);
+  journal.progress(msg, { tool: "bash" });
+  assert.equal(journal.get(msg.messageId)?.phase, "waiting_tool");
+  const restarted = new TaskJournal(path);
+  assert.equal(restarted.get(msg.messageId)?.phase, "interrupted");
+  assert.equal(restarted.get(msg.messageId)?.tool, "bash");
+  assert.match(restarted.get(msg.messageId)?.error || "", /restarted/);
+});
+
+test("process tree termination stops a detached child", async (t) => {
+  if (process.platform === "win32") return t.skip("POSIX process-group assertion");
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 10000)"], { detached: true, stdio: "ignore" });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  terminateProcessTree(child.pid!, "SIGTERM");
+  const result = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+  assert.equal(result.signal, "SIGTERM");
 });
 
 test("scene settings separate private and group reply behavior", () => {
@@ -222,11 +265,13 @@ test("config persists with private permissions", () => {
 test("stable reply profile is the default", () => {
   writeFileSync(CONFIG_PATH, JSON.stringify({ appId: "test", appSecret: "secret" }));
   const loaded = loadConfig()!;
-  assert.equal(loaded.streamReplies, true);
+  assert.equal(loaded.streamReplies, false);
+  assert.equal(loaded.scenes.c2c.streamReplies, false);
   assert.equal(loaded.scenes.c2c.replyLayout, "markdown");
   assert.equal(loaded.scenes.group.maxReplyChunks, 2);
   assert.equal(loaded.replyFormat, "markdown");
   assert.equal(loaded.progressNotifySec, 60);
+  assert.equal(loaded.watchdogSec, 120);
   assert.equal(loaded.maxReplyChunks, 3);
   assert.equal(loaded.quoteReplies, false);
   saveConfig(config);
@@ -607,6 +652,8 @@ test("runtime config commands are private-only, validated, immediate and clearab
   assert.match((await handleSlashCommand("config", local, group, client, manager)) || "", /仅限与机器人私聊/);
   assert.match((await handleSlashCommand("config progressNotifySec 0", local, c2c, client, manager)) || "", /立即生效/);
   assert.equal(loadConfig()?.progressNotifySec, 0);
+  assert.match((await handleSlashCommand("config watchdogSec 60", local, c2c, client, manager)) || "", /立即生效/);
+  assert.equal(loadConfig()?.watchdogSec, 60);
   assert.match((await handleSlashCommand("config maxQueuedMessages 999", local, c2c, client, manager)) || "", /命令失败/);
   assert.equal(loadConfig()?.progressNotifySec, 0);
   assert.match((await handleSlashCommand("config allowedTools bash", local, c2c, client, manager)) || "", /已更新|立即生效/);

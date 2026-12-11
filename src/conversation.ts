@@ -14,6 +14,8 @@ import { createQQCardToolExtension } from "./card-tool.ts";
 import { createQQMentionToolExtension } from "./mention-tool.ts";
 import type { ReminderScheduler } from "./scheduler.ts";
 import { logEvent } from "./logger.ts";
+import { terminateDescendants } from "./process-tree.ts";
+import type { TaskJournal } from "./task-journal.ts";
 import type { FormAnswerMailbox } from "./form-store.ts";
 
 type Claim = {
@@ -248,6 +250,9 @@ export class ConversationManager {
   reminderScheduler?: ReminderScheduler;
   formAsk?: (msg: QqInbound, question: string, options: string[], multiple: boolean, validation?: { type: string; pattern?: string }, timeoutSec?: number) => Promise<string[]>;
   formAnswerMailbox?: FormAnswerMailbox;
+  /** Emergency cleanup hook used when a task is force-stopped. */
+  onWatchdog?: () => void;
+  taskJournal?: TaskJournal;
   constructor(config: BridgeConfig, dedupe = new DedupeStore(), attachmentReader?: (url: string) => Promise<{ data: Buffer; contentType: string }>) { this.config = config; this.dedupe = dedupe; this.attachmentReader = attachmentReader; }
 
   private async create(msg: QqInbound, workspace: string): Promise<AgentSession> {
@@ -287,6 +292,7 @@ export class ConversationManager {
         extensionFactories: [
           (pi) => {
             pi.on("tool_call", async (event) => {
+              this.taskJournal?.progress(msg, { tool: event.toolName });
               logEvent("tool.call", { toolName: event.toolName, session: key });
               if (event.toolName === "skill_exec" || permittedTools().includes(event.toolName)) {
                 logEvent("security.tool_allowed", { toolName: event.toolName, session: key, kind: msg.kind });
@@ -393,7 +399,11 @@ export class ConversationManager {
     const active = this.activeRuns.get(sessionKey(msg));
     if (!active) return false;
     this.stopping.add(sessionKey(msg));
-    await active.abort(); return true;
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([active.abort().catch(() => {}), new Promise<void>((resolve) => { stopTimer = setTimeout(resolve, 3_000); })]);
+    if (stopTimer) clearTimeout(stopTimer);
+    this.onWatchdog?.();
+    return true;
   }
 
   private async waitForIdle(msg: QqInbound, timeoutMs = 5_000): Promise<void> {
@@ -627,13 +637,40 @@ export class ConversationManager {
   async execute(text: string, session: AgentSession, msg?: QqInbound, images: PromptImage[] = [], onDelta?: (delta: string) => void) {
     const key = msg ? sessionKey(msg) : undefined;
     if (key) this.activeRuns.set(key, session);
-    const unsubscribe = onDelta ? session.subscribe((event: any) => {
-      if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") onDelta(String(event.assistantMessageEvent.delta || ""));
-    }) : undefined;
+    let lastProgressAt = Date.now();
+    let watchdogTriggered = false;
+    const unsubscribe = session.subscribe((event: any) => {
+      if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
+        lastProgressAt = Date.now();
+        onDelta?.(String(event.assistantMessageEvent.delta || ""));
+      } else if (event.type === "tool_execution_start" || event.type === "tool_execution_update" || event.type === "tool_execution_end") {
+        lastProgressAt = Date.now();
+        if (msg) this.taskJournal?.progress(msg, { tool: event.type === "tool_execution_end" ? undefined : event.toolName });
+      }
+    });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`Pi 处理超时（${this.config.promptTimeoutSec} 秒），已中止`)), this.config.promptTimeoutSec * 1000); });
+    let watchdog: ReturnType<typeof setInterval> | undefined;
+    let forceCleanup = false;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        forceCleanup = true;
+        reject(new Error(`Pi 处理超时（${this.config.promptTimeoutSec} 秒），已中止`));
+        void session.abort().catch(() => {});
+        this.onWatchdog?.();
+      }, this.config.promptTimeoutSec * 1000);
+    });
+    const idleTimeout = new Promise<never>((_, reject) => {
+      watchdog = setInterval(() => {
+        if (Date.now() - lastProgressAt < this.config.watchdogSec * 1000) return;
+        watchdogTriggered = true;
+        reject(new Error(`任务长时间无进展（${this.config.watchdogSec} 秒），已强制中止`));
+        void session.abort().catch(() => {});
+        this.onWatchdog?.();
+      }, Math.max(50, Math.min(5_000, this.config.watchdogSec * 500)));
+      watchdog.unref?.();
+    });
     try {
-      await Promise.race([session.prompt(text, { images }), timeout]);
+      await Promise.race([session.prompt(text, { images }), timeout, idleTimeout]);
       const stats = session.getSessionStats();
       const previous = key ? this.lastUsage.get(key) : undefined;
       const current = { input: stats.tokens.input, output: stats.tokens.output, cacheRead: stats.tokens.cacheRead, cacheWrite: stats.tokens.cacheWrite, cost: stats.cost };
@@ -645,8 +682,10 @@ export class ConversationManager {
     } finally {
       unsubscribe?.();
       if (timer) clearTimeout(timer);
+      if (watchdog) clearInterval(watchdog);
       if (key) this.activeRuns.delete(key);
-      if (session.isStreaming) await session.abort().catch(() => {});
+      if (session.isStreaming || watchdogTriggered || forceCleanup) await session.abort().catch(() => {});
+      if (watchdogTriggered) logEvent("task.watchdog_triggered", { session: key, watchdogSec: this.config.watchdogSec });
     }
   }
 

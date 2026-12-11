@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +42,7 @@ function startChild() {
     cwd: process.env.HOME || project,
     env,
     shell: windowsShell,
+    detached: process.platform !== "win32",
     windowsHide: true,
     stdio: ["pipe", daemonFd, daemonFd],
   });
@@ -57,13 +58,23 @@ function startChild() {
   });
 }
 
+function terminateChild(signal = "SIGTERM") {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  try { process.kill(-child.pid, signal); }
+  catch { child.kill(signal); }
+}
+
 function stop(signal = "SIGTERM") {
   if (stopping) return;
   stopping = true;
   log(`received ${signal}`);
   if (child && child.exitCode === null) {
-    child.kill("SIGTERM");
-    const timer = setTimeout(() => child?.kill("SIGKILL"), 15_000);
+    terminateChild("SIGTERM");
+    const timer = setTimeout(() => terminateChild("SIGKILL"), 15_000);
     timer.unref();
     child.once("exit", () => { clearTimeout(timer); closeSync(daemonFd); process.exit(0); });
   } else { closeSync(daemonFd); process.exit(0); }
@@ -72,7 +83,7 @@ function stop(signal = "SIGTERM") {
 process.on("SIGUSR1", () => {
   log("received SIGUSR1, restarting child");
   if (child && child.exitCode === null) {
-    child.kill("SIGTERM");
+    terminateChild("SIGTERM");
   }
 });
 process.on("SIGTERM", () => stop("SIGTERM"));

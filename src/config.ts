@@ -14,6 +14,7 @@ export type BridgeConfig = {
   allowedTools: string[];
   workspace: string;
   promptTimeoutSec: number;
+  watchdogSec: number;
   progressNotifySec: number;
   maxQueuedMessages: number;
   maxReplyChunks: number;
@@ -41,9 +42,9 @@ export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
-  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, watchdogSec: 120, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: false, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
   scenes: {
-    c2c: { streamReplies: true, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+    c2c: { streamReplies: false, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
     group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
   },
 };
@@ -118,12 +119,13 @@ export function loadConfig(): BridgeConfig | null {
     allowedTools: list(disk.allowedTools ?? READ_ONLY_TOOLS),
     workspace: String(disk.workspace || DEFAULT_WORKSPACE),
     promptTimeoutSec: num(disk.promptTimeoutSec, 300, 10, 3600),
+    watchdogSec: num(disk.watchdogSec, 120, 5, 3600),
     progressNotifySec: num(disk.progressNotifySec, 60, 0, 3600),
     maxQueuedMessages: num(disk.maxQueuedMessages, 5, 1, 20),
     maxReplyChunks: num(disk.maxReplyChunks, 3, 1, 5),
     replyFormat: disk.replyFormat === "text" ? "text" : "markdown",
     replyLayout: ["auto", "mobile", "desktop", "text", "markdown"].includes(String(disk.replyLayout)) ? disk.replyLayout as BridgeConfig["replyLayout"] : "auto",
-    streamReplies: disk.streamReplies !== false,
+    streamReplies: disk.streamReplies === true,
     quickActions: disk.quickActions === true,
     userTools: objectListMap(disk.userTools),
     groupTools: objectListMap(disk.groupTools),
@@ -133,7 +135,7 @@ export function loadConfig(): BridgeConfig | null {
     verifyMarkdownImages: disk.verifyMarkdownImages !== false,
     allowMentionAll: disk.allowMentionAll === true,
     scenes: {
-      c2c: { streamReplies: true, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+      c2c: { streamReplies: false, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
       group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
     },
   };
@@ -155,12 +157,13 @@ export function loadConfig(): BridgeConfig | null {
   if (runtime.allowedTools) config.allowedTools = list(runtime.allowedTools);
   if (runtime.workspace) config.workspace = String(runtime.workspace);
   if (runtime.promptTimeoutSec !== undefined) config.promptTimeoutSec = num(runtime.promptTimeoutSec, 300, 10, 3600);
+  if (runtime.watchdogSec !== undefined) config.watchdogSec = num(runtime.watchdogSec, 120, 5, 3600);
   if (runtime.progressNotifySec !== undefined) config.progressNotifySec = num(runtime.progressNotifySec, 30, 0, 3600);
   if (runtime.maxQueuedMessages !== undefined) config.maxQueuedMessages = num(runtime.maxQueuedMessages, 5, 1, 20);
   if (runtime.maxReplyChunks !== undefined) config.maxReplyChunks = num(runtime.maxReplyChunks, 3, 1, 5);
   if (runtime.replyFormat !== undefined) config.replyFormat = runtime.replyFormat === "text" ? "text" : "markdown";
   if (runtime.replyLayout !== undefined && ["auto", "mobile", "desktop", "text", "markdown"].includes(runtime.replyLayout)) config.replyLayout = runtime.replyLayout;
-  if (runtime.streamReplies !== undefined) config.streamReplies = runtime.streamReplies !== false;
+  if (runtime.streamReplies !== undefined) config.streamReplies = runtime.streamReplies === true;
   if (runtime.quickActions !== undefined) config.quickActions = runtime.quickActions === true;
   if (runtime.userTools) config.userTools = objectListMap(runtime.userTools);
   if (runtime.groupTools) config.groupTools = objectListMap(runtime.groupTools);

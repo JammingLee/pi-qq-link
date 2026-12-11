@@ -79,16 +79,16 @@ journalctl --user -u pi-qq-link -n 100
 
 - 单聊才支持流式。
 - 检查 `replyFormat` 是否为 `markdown`。
-- 检查 `streamReplies` 是否为 `true`。
+- 默认非流式；只有手动设置 `streamReplies=true` 或发送 `/stream on` 才启用官方流式。
 - 查看 `message.stream_chunk` 和 `message.stream_update_failed` 日志。
 
 ## 重启后状态恢复
 
-`1.2.8` 起任务快照、表单元数据和互动去重记录会持久化。重启时仍在运行的任务会标记为失败，避免误显示“处理中”。表单元数据用于诊断，原工具调用不会跨进程恢复。
+`1.2.8` 起任务快照、表单元数据和互动去重记录会持久化。`1.4.7` 增加独立任务 journal，记录排队/运行/等待工具/完成/失败/停止以及最近工具名。重启时仍在运行或等待工具的任务会标记为 `interrupted`，不会自动重放 bash、编辑、写文件或发消息等副作用；需要用户重新发起或确认后继续。
 
 ## WebSocket 稳定性
 
-`1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。查看 `connection.identify`、`connection.invalid_session`、`connection.heartbeat_timeout` 日志。
+`1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。`1.4.7` 增加 20 秒 READY 超时和连接关闭原因日志，避免 WebSocket 已打开但始终收不到 READY 时永久等待。查看 `connection.identify`、`connection.ready`、`connection.invalid_session`、`connection.heartbeat_timeout`、`connection.closed` 日志。
 
 ## 定时任务发送失败
 
@@ -108,7 +108,7 @@ journalctl --user -u pi-qq-link -n 100
 
 ## 官方流式可选开关
 
-`1.3.1` 起可在私聊使用 `/stream on` 开启实验性官方流式，`/stream off` 关闭，`/stream status` 查看状态。`1.3.2` 起默认开启；遇到失败会自动降级。
+`1.3.1` 起可在私聊使用 `/stream on` 开启实验性官方流式，`/stream off` 关闭，`/stream status` 查看状态。`1.4.7` 起默认恢复非流式，优先使用 Markdown、输入中状态、进度提示和完整分段回复；遇到失败会自动降级。
 
 ## 健康检查与用量
 
@@ -121,6 +121,8 @@ journalctl --user -u pi-qq-link -n 100
 ## 任务状态与超时恢复
 
 `1.2.9` 起首次进度提示在 30 秒，后续默认每 60 秒一次，减少长任务中的重复打扰。
+
+`1.4.7` 增加无进展看门狗：模型文本输出或工具执行进展连续停滞达到 `watchdogSec`（默认 120 秒）即失败，不依赖总超时。查看 `task.watchdog_triggered`。`/stop` 在普通队列之前处理，最多等待 3 秒后清理工具后代进程；`/new` 会先停止旧任务。进度和超时预警在模型完成后会取消尚未发送的队列任务，并等待已开始的进度消息发完再发送最终回复，避免最终答案之后又出现“仍在处理中”。
 
 `1.2.7` 起每个会话统一维护任务状态，进度、更正和最终回复按顺序发送。进度提示包含已用时间，并在超时前 30 秒预警。超时后可发送任意消息继续，或使用 `/new`；`/new` 会自动停止当前生成。
 

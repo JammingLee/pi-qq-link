@@ -26,6 +26,8 @@
 - `src/service.ts`：LaunchAgent、systemd 和 Windows 登录启动项。
 - `src/control.ts`：跨平台后台启动、停止、重启和健康检查。
 - `src/process-env.ts`：清理桥接子进程继承的外部单例标记。
+- `src/process-tree.ts`：跨平台进程树终止，Supervisor 停止时清理 Pi 及其 bash/node/ffmpeg 等后代进程。
+- `src/task-journal.ts`：任务阶段与最近工具持久化；重启后标记中断，不自动重放工具副作用。
 - `src/scheduler.ts`：一次性和周期任务。
 - `src/forms.ts`：QQ 按钮和文字表单。
 
@@ -35,6 +37,8 @@
 - 运行时覆盖：`~/.pi/agent/qq/runtime.json`
 - 会话映射、去重、检查点：`~/.pi/agent/qq/state.json`
 - 定时任务：`~/.pi/agent/qq/reminders.json`
+- 任务快照：`~/.pi/agent/qq/tasks.json`
+- 任务 journal：`~/.pi/agent/qq/task-journal.json`
 - 网关锁：`~/.pi/agent/qq/gateway.json`
 - 按钮凭证缓存：`~/.pi/agent/qq/buttons.json`
 - 日志：`~/.pi/agent/qq/logs/`
@@ -44,7 +48,11 @@
 
 普通 Pi 终端只作为管理端，不持有 QQ 连接。独立后台通过网关锁保证唯一 owner，支持心跳、崩溃重启和 SIGKILL 孤儿锁回收。
 
-Linux 由 systemd 负责重启 Supervisor；macOS 由 LaunchAgent 负责；Windows 由独立 Supervisor 负责。Windows 停止时使用 `taskkill /T` 结束完整进程树。
+Linux 由 systemd 负责重启 Supervisor；macOS 由 LaunchAgent 负责；Windows 由独立 Supervisor 负责。
+
+POSIX 下 Supervisor 以独立进程组启动 Pi RPC，停止或重启时向整个进程组发送信号，避免只结束 Pi 主进程而遗留 bash 派生的 node/npm/ffmpeg。Windows 使用 `taskkill /T`。技能工具同样以独立进程组运行并在超时或中止时清理整棵树。
+
+控制命令在普通消息队列之前处理：`/stop` 最多等待当前任务中止 3 秒后执行紧急后代进程清理；`/new` 先停止旧任务再重建会话；`/status` 不等待任务完成。任务看门狗在模型输出或工具进展连续停滞达到 `watchdogSec` 时强制中止。
 
 ## 环境隔离
 

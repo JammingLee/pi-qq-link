@@ -8,12 +8,13 @@
   "allowedTools": ["read", "grep", "find", "ls"],
   "workspace": "/absolute/path/to/pi-qq-workspace",
   "promptTimeoutSec": 300,
+  "watchdogSec": 120,
   "progressNotifySec": 60,
   "maxQueuedMessages": 5,
   "maxReplyChunks": 3,
   "replyFormat": "markdown",
   "replyLayout": "auto",
-  "streamReplies": true,
+  "streamReplies": false,
   "quickActions": false,
   "userTools": {},
   "groupTools": {},
@@ -24,7 +25,7 @@
   "allowMentionAll": false,
   "scenes": {
     "c2c": {
-      "streamReplies": true,
+      "streamReplies": false,
       "replyLayout": "markdown",
       "progressNotifySec": 60,
       "maxReplyChunks": 3,

@@ -38,14 +38,15 @@
 - `sandbox`：是否使用 QQ 沙箱环境。
 - `autoStart`：是否安装登录自启动。
 - `workspace`：Pi 工作区绝对路径。macOS/Linux 使用 `/...`，Windows 使用 `C:\...`。
-- `promptTimeoutSec`：单次生成超时。
+- `promptTimeoutSec`：单次生成总超时。
+- `watchdogSec`：模型或工具连续无进展超时，默认 120 秒；触发后中止任务并清理工具子进程。
 - `progressNotifySec`：首次进度提醒固定为 30 秒，后续按此间隔重复，默认 60 秒；提示包含已用时间，并在超时前 30 秒预警。
 - `maxQueuedMessages`：每会话排队上限。
 - `maxReplyChunks`：单次回复最大分片数。
 - `replyFormat`：`markdown` 或 `text`。
 - `replyLayout`：`auto`、`mobile`、`desktop`、`text` 或 `markdown`，默认 `auto`；auto 会根据短文本、结构化内容、表格、代码和长度自动选择。mobile 使用移动端友好 Markdown。
-- `scenes.c2c` / `scenes.group`：场景独立配置，支持 `streamReplies`、`replyLayout`、`progressNotifySec`、`maxReplyChunks`、`quickActions`。单聊默认 Markdown；群聊默认最多 2 条、desktop 排版、非流式。
-- `streamReplies`：单聊官方流式回复，默认 `true`；可用 `/stream off` 关闭。
+- `scenes.c2c` / `scenes.group`：场景独立配置，支持 `streamReplies`、`replyLayout`、`progressNotifySec`、`maxReplyChunks`、`quickActions`。单聊默认 Markdown；群聊默认最多 2 条、desktop 排版；两者默认都非流式。
+- `streamReplies`：官方流式回复，默认 `false`；可用 `/stream on` 手动开启，`/stream off` 关闭。
 - `quickActions`：是否每次回复显示快捷按钮，默认 `false`。
 
 ## 运行时覆盖

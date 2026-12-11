@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { CONFIG_DIR, loadConfig } from "./config.ts";
 import { runtimePath } from "./dependencies.ts";
 import { alive, freshGateway, readGateway, type Gateway } from "./gateway.ts";
 import { bridgeProcessEnv } from "./process-env.ts";
+import { terminateProcessTree } from "./process-tree.ts";
 import {
   installService, restartSystemdService, serviceInfo,
   stopSystemdService, uninstallService,
@@ -50,16 +51,8 @@ export async function startDaemon() {
   return { status: "started", gateway };
 }
 
-function windowsKillTree(pid: number): void {
-  const result = spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { encoding: "utf8", windowsHide: true });
-  if (result.status !== 0 && alive(pid)) throw new Error(`Windows taskkill failed: ${String(result.stderr || result.stdout || result.error).trim()}`);
-}
-
 function signalProcess(pid: number, signal: NodeJS.Signals): void {
-  try {
-    if (process.platform === "win32" && signal === "SIGTERM") windowsKillTree(pid);
-    else process.kill(pid, signal);
-  } catch {}
+  terminateProcessTree(pid, signal);
 }
 
 export async function stopDaemon() {

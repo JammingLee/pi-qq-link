@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SerialOutputQueue, TaskStateMachine } from "../src/task-state.ts";
+import { SerialOutputQueue, TaskActivityGate, TaskStateMachine } from "../src/task-state.ts";
 
 test("task state machine tracks running, stopping, failed and completed", () => {
   const states = new TaskStateMachine();
@@ -27,6 +27,21 @@ test("task state persists and interrupts active work after restart", () => {
     const restarted = new TaskStateMachine(file);
     assert.equal(restarted.get("s1")?.phase, "failed");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("cancelled progress output is skipped after the final reply barrier", async () => {
+  const queue = new SerialOutputQueue();
+  const gate = new TaskActivityGate(() => true);
+  const events: string[] = [];
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const first = queue.run("s1", async () => { await blocked; events.push("earlier-output"); });
+  const pendingProgress = queue.run("s1", async () => { if (gate.canSend) events.push("progress"); });
+  gate.cancel();
+  release();
+  await Promise.all([first, pendingProgress]);
+  await queue.run("s1", async () => { events.push("final"); });
+  assert.deepEqual(events, ["earlier-output", "final"]);
 });
 
 test("serial output queue preserves per-session order and isolates failures", async () => {

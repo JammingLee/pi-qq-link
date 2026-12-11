@@ -1,6 +1,6 @@
 # Pi QQ Link
 
-> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。
+> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.4.7`。
 
 让本机 [Pi](https://pi.dev) 通过 **QQ 群聊（@机器人）和单聊** 收发消息的本地桥接。QQ 连接运行在独立后台守护进程中，不需要保持 Pi 终端打开。
 
@@ -13,7 +13,7 @@
 - 流式失败后会尝试撤回可撤回的消息；UUID 流式 ID 不会调用撤回接口，撤回失败则先提示更正并使用纯文本完整回复，避免原始 Markdown 符号和接口失败告警。
 - API 全局限频、429/流式限流退避和流式失败降级。
 - 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
-- Markdown 回复、输入中状态、长任务进度提示和完整分段回复；官方流式默认开启，可用 `/stream off` 关闭。
+- Markdown 回复、输入中状态、长任务进度提示和完整分段回复；默认非流式，可用 `/stream on` 手动开启官方流式。
 - 流式回复等待首个真实内容后再开始，分片按至少 120 字符/600ms 合并；结束片瞬态失败会重试一次。
 - 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析。
 - 图片、视频、语音、文件发送，支持最大 200 MB 分片上传。
@@ -24,7 +24,7 @@
 - 用户/群工具白名单、全局禁用工具和危险 Bash 命令确认。
 - 结构化、脱敏日志和端到端冒烟测试。
 - 统一任务状态、进度消息串行发送、超时前预警和 `/new` 自动停止当前生成。
-- 任务/表单/互动状态持久化，WebSocket 心跳超时检测，QQ 远端默认禁用子代理工具。
+- 任务/表单/互动状态持久化，WebSocket 心跳与 READY 超时检测，任务无进展看门狗和子进程树清理，QQ 远端默认禁用子代理工具。
 - 全 API 熔断、Token/费用统计、安全审计和真机回归矩阵。
 - 内容感知排版：auto/mobile/desktop/text/markdown，可通过 `/layout` 切换；单聊默认 Markdown，群聊默认 desktop。
 
@@ -129,12 +129,13 @@ Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `
   "allowedTools": ["read", "grep", "find", "ls"],
   "workspace": "/absolute/path/to/pi-qq-workspace",
   "promptTimeoutSec": 300,
+  "watchdogSec": 120,
   "progressNotifySec": 60,
   "maxQueuedMessages": 5,
   "maxReplyChunks": 3,
   "replyFormat": "markdown",
   "replyLayout": "auto",
-  "streamReplies": true,
+  "streamReplies": false,
   "quickActions": false,
   "userTools": {},
   "groupTools": {},
@@ -145,7 +146,7 @@ Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `
   "allowMentionAll": false,
   "scenes": {
     "c2c": {
-      "streamReplies": true,
+      "streamReplies": false,
       "replyLayout": "markdown",
       "progressNotifySec": 60,
       "maxReplyChunks": 3,

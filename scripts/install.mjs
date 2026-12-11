@@ -270,12 +270,13 @@ async function configure() {
     allowedTools: ["read", "grep", "find", "ls"],
     workspace: join(homedir(), "pi-qq-workspace"),
     promptTimeoutSec: 300,
+    watchdogSec: 120,
     progressNotifySec: 60,
     maxQueuedMessages: 5,
     maxReplyChunks: 3,
     replyFormat: "markdown",
     replyLayout: "auto",
-    streamReplies: true,
+    streamReplies: false,
     quickActions: false,
     userTools: {},
     groupTools: {},
@@ -285,7 +286,7 @@ async function configure() {
     verifyMarkdownImages: true,
     allowMentionAll: false,
     scenes: {
-      c2c: { streamReplies: true, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+      c2c: { streamReplies: false, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
       group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
     },
   };

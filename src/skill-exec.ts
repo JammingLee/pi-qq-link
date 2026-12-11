@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { pythonBin } from "./dependencies.ts";
+import { terminateProcessTree } from "./process-tree.ts";
 
 type Skill = { name: string; filePath: string; baseDir: string };
 const BLOCKED_PROGRAMS = new Set(["rm", "sudo", "dd", "mkfs", "shutdown", "reboot", "osascript", "security", "diskutil", "csrutil"]);
@@ -63,10 +64,11 @@ export function createSkillToolExtension(getSkills: () => Skill[]): ExtensionFac
         const { command, argv } = validateSkillProgram(skill, String(params.program || ""), args);
         const timeoutSec = Math.min(120, Math.max(1, Number(params.timeoutSec) || 30));
         const result = await new Promise<{ stdout: string; stderr: string; code: number | null; timedOut: boolean }>((resolveResult, reject) => {
-          const child = spawn(command, argv, { cwd: skill.baseDir, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+          const child = spawn(command, argv, { cwd: skill.baseDir, env: process.env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
           let stdout = ""; let stderr = ""; let timedOut = false;
-          const timer = setTimeout(() => { timedOut = true; child.kill("SIGTERM"); setTimeout(() => child.kill("SIGKILL"), 2000).unref(); }, timeoutSec * 1000);
-          const abort = () => child.kill("SIGTERM");
+          const stopChild = (signal: NodeJS.Signals = "SIGTERM") => terminateProcessTree(child.pid || 0, signal);
+          const timer = setTimeout(() => { timedOut = true; stopChild("SIGTERM"); setTimeout(() => stopChild("SIGKILL"), 2000).unref(); }, timeoutSec * 1000);
+          const abort = () => stopChild("SIGTERM");
           signal?.addEventListener("abort", abort, { once: true });
           child.stdout.on("data", (chunk) => { if (stdout.length < 1_000_000) stdout += chunk.toString(); });
           child.stderr.on("data", (chunk) => { if (stderr.length < 200_000) stderr += chunk.toString(); });
