@@ -19,8 +19,8 @@ test("auto layout converts tables and avoids code blocks in markdown", () => {
   assert.equal(chooseLayout("```js\nconst a = 1;\n```").markdown, false);
 });
 
-test("mobile and desktop profiles make deliberate tradeoffs", () => {
-  assert.equal(chooseLayout("## 标题\n\n- 内容", "mobile").markdown, false);
+test("mobile and desktop profiles preserve friendly markdown", () => {
+  assert.equal(chooseLayout("## 标题\n\n- 内容", "mobile").markdown, true);
   assert.equal(chooseLayout("普通段落", "desktop").markdown, true);
   assert.equal(chooseLayout("**重点**", "text").markdown, false);
   assert.equal(chooseLayout("普通段落", "markdown").markdown, true);

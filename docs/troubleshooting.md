@@ -92,7 +92,7 @@ journalctl --user -u pi-qq-link -n 100
 
 ## 回复排版
 
-`1.4.0` 起默认 `replyLayout=auto`：短句用纯文本，结构化内容用 Markdown，表格转项目符号，代码块转纯文本。私聊可用 `/layout mobile|desktop|text|markdown|auto` 手动切换。QQ 不提供可靠客户端类型，因此 mobile/desktop 是手动配置，不是自动识别。
+`1.4.0` 起默认 `replyLayout=auto`：短句用纯文本，结构化内容用 Markdown，表格转项目符号，代码块转纯文本。`1.4.1` 起 `mobile` 使用移动端友好 Markdown。私聊可用 `/layout mobile|desktop|text|markdown|auto` 手动切换。QQ 不提供可靠客户端类型，因此 mobile/desktop 是手动配置，不是自动识别。
 
 ## 官方流式可选开关
 

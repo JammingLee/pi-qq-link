@@ -14,7 +14,7 @@ export function chooseLayout(content: string, mode: LayoutMode = "auto"): Layout
   const text = content.trim();
   if (mode === "text") return { mode, markdown: false, reason: "forced-text" };
   if (mode === "markdown") return { mode, markdown: true, reason: "forced-markdown" };
-  if (mode === "mobile") return { mode, markdown: false, reason: "mobile-readable-text" };
+  if (mode === "mobile") return { mode, markdown: true, reason: "mobile-friendly-markdown" };
   if (mode === "desktop") return { mode, markdown: true, reason: "desktop-rich-markdown" };
 
   if (!text) return { mode, markdown: false, reason: "empty" };
