@@ -210,7 +210,7 @@ test("config persists with private permissions", () => {
 test("stable reply profile is the default", () => {
   writeFileSync(CONFIG_PATH, JSON.stringify({ appId: "test", appSecret: "secret" }));
   const loaded = loadConfig()!;
-  assert.equal(loaded.streamReplies, false);
+  assert.equal(loaded.streamReplies, true);
   assert.equal(loaded.replyFormat, "markdown");
   assert.equal(loaded.progressNotifySec, 60);
   assert.equal(loaded.maxReplyChunks, 3);

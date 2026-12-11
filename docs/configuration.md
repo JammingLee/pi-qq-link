@@ -43,7 +43,7 @@
 - `maxQueuedMessages`：每会话排队上限。
 - `maxReplyChunks`：单次回复最大分片数。
 - `replyFormat`：`markdown` 或 `text`。
-- `streamReplies`：单聊流式回复。
+- `streamReplies`：单聊官方流式回复，默认 `true`；可用 `/stream off` 关闭。
 - `quickActions`：是否每次回复显示快捷按钮，默认 `false`。
 
 ## 运行时覆盖

@@ -274,7 +274,7 @@ async function configure() {
     maxQueuedMessages: 5,
     maxReplyChunks: 3,
     replyFormat: "markdown",
-    streamReplies: false,
+    streamReplies: true,
     quickActions: false,
     userTools: {},
     groupTools: {},

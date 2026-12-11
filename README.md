@@ -13,7 +13,7 @@
 - 流式失败后会尝试撤回可撤回的消息；UUID 流式 ID 不会调用撤回接口，撤回失败则先提示更正并使用纯文本完整回复，避免原始 Markdown 符号和接口失败告警。
 - API 全局限频、429/流式限流退避和流式失败降级。
 - 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
-- Markdown 回复、输入中状态、30 秒进度提示和完整分段输出；流式正文默认关闭，可按需开启。
+- Markdown 回复、输入中状态、长任务进度提示和完整分段回复；官方流式默认开启，可用 `/stream off` 关闭。
 - 流式回复等待首个真实内容后再开始，分片按至少 120 字符/600ms 合并；结束片瞬态失败会重试一次。
 - 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析。
 - 图片、视频、语音、文件发送，支持最大 200 MB 分片上传。
@@ -57,13 +57,13 @@ Linux 依赖通过 apt-get、dnf、pacman 或 zypper 安装，必要时使用 su
 只安装 Pi 扩展，不安装系统依赖：
 
 ```bash
-pi install npm:pi-qq-link@1.3.1
+pi install npm:pi-qq-link@1.3.2
 ```
 
 从 Git Tag 安装：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.3.1
+pi install git:github.com/JammingLee/pi-qq-link@v1.3.2
 ```
 
 从源码开发：
@@ -132,7 +132,7 @@ Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `
   "maxQueuedMessages": 5,
   "maxReplyChunks": 3,
   "replyFormat": "markdown",
-  "streamReplies": false,
+  "streamReplies": true,
   "quickActions": false,
   "userTools": {},
   "groupTools": {},
@@ -233,7 +233,7 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 固定版本：
 
 ```bash
-pi install npm:pi-qq-link@1.3.1
+pi install npm:pi-qq-link@1.3.2
 ```
 
 ## 卸载

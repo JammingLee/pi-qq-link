@@ -37,7 +37,7 @@ export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
-  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", streamReplies: false, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
+  workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
 };
 
 function list(value: unknown): string[] {
@@ -99,7 +99,7 @@ export function loadConfig(): BridgeConfig | null {
     maxQueuedMessages: num(disk.maxQueuedMessages, 5, 1, 20),
     maxReplyChunks: num(disk.maxReplyChunks, 3, 1, 5),
     replyFormat: disk.replyFormat === "text" ? "text" : "markdown",
-    streamReplies: disk.streamReplies === true,
+    streamReplies: disk.streamReplies !== false,
     quickActions: disk.quickActions === true,
     userTools: objectListMap(disk.userTools),
     groupTools: objectListMap(disk.groupTools),
