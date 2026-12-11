@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { existsSync, statSync } from "node:fs";
-import { loadConfig, saveConfig, readRuntimeState, writeRuntimeState, READ_ONLY_TOOLS, CONFIG_DIR, type BridgeConfig } from "./config.ts";
+import { loadConfig, saveConfig, readRuntimeState, writeRuntimeState, READ_ONLY_TOOLS, CONFIG_DIR, configForScene, type BridgeConfig } from "./config.ts";
 import { QqClient } from "./qq-client.ts";
 import { ConversationManager, chunkReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
 import type { QqInbound } from "./security.ts";
@@ -12,7 +12,7 @@ import { serviceInfo } from "./service.ts";
 import { freshGateway, readGateway } from "./gateway.ts";
 import { qqRuntime } from "./runtime.ts";
 import { logEvent, readRecentEvents } from "./logger.ts";
-import { ReminderScheduler, parseReminderTime, type Reminder } from "./scheduler.ts";
+import { ReminderScheduler, reminderInbound, parseReminderTime, type Reminder } from "./scheduler.ts";
 import { QQFormManager } from "./forms.ts";
 import { FormStore, FormAnswerMailbox } from "./form-store.ts";
 import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy } from "./stream-policy.ts";
@@ -293,6 +293,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
   const runtime = readRuntimeState();
   const previous = readRuntimeState();
   if (!args) return ["运行时配置（私聊）：", ...Object.keys(runtime.config).length ? Object.entries(runtime.config).map(([key, value]) => `${key} = ${JSON.stringify(value)}`) : ["无覆盖，全部使用 config.json"], `会话工作区覆盖: ${Object.keys(runtime.workspaces).length} 项`, "可修改：allowedUserOpenids、allowedGroupOpenids、allowedTools、workspace、promptTimeoutSec、progressNotifySec、maxQueuedMessages、maxReplyChunks、replyFormat、streamReplies、quickActions、userTools、groupTools、denyTools、dangerousConfirm"].join("\n");
+  const sceneKeys = new Set(["streamReplies", "replyLayout", "progressNotifySec", "maxReplyChunks", "quickActions"]);
   const [key, ...parts] = args.split(/\s+/);
   const value = parts.join(" ");
   if (key === "clear") {
@@ -300,6 +301,10 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     else {
       if (!(value in runtime.config)) return `没有运行时覆盖：${value}`;
       delete (runtime.config as Record<string, unknown>)[value];
+      if (sceneKeys.has(value) && runtime.config.scenes?.[msg.kind]) {
+        const scene = runtime.config.scenes[msg.kind];
+        if (scene) delete scene[value as keyof typeof scene];
+      }
     }
     writeRuntimeState(runtime); Object.assign(config, loadConfig()!); return "已清除运行时配置覆盖。";
   }
@@ -352,6 +357,11 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     const n = Number(value); if (!Number.isFinite(n)) return "配置值必须是数字。"; parsed = n;
   }
   (runtime.config as Record<string, unknown>)[key] = parsed;
+  if (sceneKeys.has(key)) {
+    runtime.config.scenes ||= {};
+    runtime.config.scenes[msg.kind] ||= {};
+    (runtime.config.scenes[msg.kind] as Record<string, unknown>)[key] = parsed;
+  }
   try { writeRuntimeState(runtime); Object.assign(config, loadConfig()!); }
   catch (error) { writeRuntimeState(previous); Object.assign(config, loadConfig()!); throw error; }
   return `已更新 ${key}，立即生效。`;
@@ -523,13 +533,14 @@ export default function qqBridge(pi: ExtensionAPI) {
         if (saved) { logEvent("message.resume_delivery", { messageId: msg.messageId, chunks: saved.length }); await deliver(msg, saved); return; }
         if (!session) throw new Error("Pi session unavailable");
         const taskKey = sessionKey(msg);
+        const sceneConfig = configForScene(config, msg.kind);
         taskStates.start(taskKey, startedAt);
         logEvent("task.started", { messageId: msg.messageId, session: taskKey });
-        const useStream = msg.kind === "c2c" && config.streamReplies && config.replyFormat === "markdown" && streamPolicy.canStream();
+        const useStream = !msg.activeOnly && msg.kind === "c2c" && sceneConfig.streamReplies && sceneConfig.replyFormat === "markdown" && streamPolicy.canStream();
         let inputTimer: ReturnType<typeof setInterval> | undefined;
         let inputRefreshes = 0;
         const refreshInput = async () => {
-          if (msg.kind !== "c2c" || inputRefreshes >= 2) return;
+          if (msg.kind !== "c2c" || msg.activeOnly || inputRefreshes >= 2) return;
           inputRefreshes++;
           try {
             await client.inputNotify(msg, 60, conversations.dedupe.nextSeq(msg));
@@ -561,8 +572,8 @@ export default function qqBridge(pi: ExtensionAPI) {
           progressTimer = undefined; warningTimer = undefined;
         };
         const scheduleProgress = () => {
-          if (config.progressNotifySec <= 0) return;
-          const delaySec = progressCount === 0 ? Math.min(30, config.progressNotifySec) : config.progressNotifySec;
+          if (sceneConfig.progressNotifySec <= 0) return;
+          const delaySec = progressCount === 0 ? Math.min(30, sceneConfig.progressNotifySec) : sceneConfig.progressNotifySec;
           progressTimer = setTimeout(() => {
             const state = taskStates.get(taskKey);
             if (!state || !["running", "stopping"].includes(state.phase)) return;
@@ -654,7 +665,7 @@ export default function qqBridge(pi: ExtensionAPI) {
             }
           } else {
             streamPolicy.success();
-            if (config.quickActions) {
+            if (sceneConfig.quickActions) {
               await outputQueue.run(taskKey, async () => {
                 const keyboard = quickActionKeyboard(msg, buttons);
                 await client.reply(msg, "快捷操作", conversations.dedupe.nextSeq(msg), keyboard, true);
@@ -667,13 +678,13 @@ export default function qqBridge(pi: ExtensionAPI) {
             return;
           }
         }
-        const rendered = fallbackPlainText ? { chunks: chunkReply(answer), markdown: false, decision: { mode: "text" as LayoutMode, markdown: false, reason: "stream-fallback" } } : renderLayout(answer, config.replyLayout);
+        const rendered = fallbackPlainText ? { chunks: chunkReply(answer), markdown: false, decision: { mode: "text" as LayoutMode, markdown: false, reason: "stream-fallback" } } : renderLayout(answer, sceneConfig.replyLayout);
         const allChunks = rendered.chunks;
-        const chunks = allChunks.slice(0, config.maxReplyChunks);
+        const chunks = allChunks.slice(0, sceneConfig.maxReplyChunks);
         if (allChunks.length > chunks.length && chunks[0]) chunks[chunks.length - 1] += "\n（内容较长，已截断）";
         conversations.dedupe.checkpointAnswer(msg, chunks);
         logEvent("message.layout", { messageId: msg.messageId, mode: rendered.decision.mode, markdown: rendered.markdown, reason: rendered.decision.reason, chunks: chunks.length });
-        await deliver(msg, chunks, fallbackPlainText ? undefined : config.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && rendered.markdown);
+        await deliver(msg, chunks, fallbackPlainText ? undefined : sceneConfig.quickActions ? quickActionKeyboard(msg, buttons) : undefined, !fallbackPlainText && rendered.markdown);
         taskStates.update(taskKey, "completed");
         logEvent("task.completed", { messageId: msg.messageId, durationMs: Date.now() - startedAt });
       }, async (message) => {
@@ -699,11 +710,7 @@ export default function qqBridge(pi: ExtensionAPI) {
       qqRuntime.queuedMessages = conversations.queuedMessages;
     };
     const scheduler = new ReminderScheduler(async (reminder) => {
-      const scheduled: QqInbound = {
-        kind: reminder.kind, eventId: `reminder-${reminder.id}-${reminder.at}`, messageId: reminder.mode === "prompt" ? `reminder-${reminder.id}-${reminder.at}` : "",
-        authorOpenid: reminder.authorOpenid, conversationOpenid: reminder.conversationOpenid,
-        content: reminder.mode === "prompt" ? reminder.text : "", timestamp: new Date().toISOString(), messageType: 0, messageSeq: "", attachments: [],
-      };
+      const scheduled = reminderInbound(reminder);
       if (reminder.mode === "prompt") { await handle(scheduled); return; }
       try { await client.reply(scheduled, `⏰ 提醒：${reminder.text}`, 1, undefined, true); }
       catch (error) {

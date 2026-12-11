@@ -24,6 +24,11 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) 
   signal?.addEventListener("abort", done, { once: true });
 });
 
+function replySource(msg: QqInbound, seq: number) {
+  if (msg.activeOnly) return {};
+  return msg.interactionId ? { event_id: msg.interactionId } : msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {};
+}
+
 export class QqClient extends EventEmitter<ClientEvents> {
   private sentMessages = new Map<string, string>();
   private uploadJobs = new Map<string, { uploadId: string; blockSize: number; parts: any[]; completed: Set<number> }>();
@@ -208,7 +213,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
     const token = await this.getToken();
     const response = await this.request(`${this.apiBase}/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify({ msg_type: 6, input_notify: { input_type: 1, input_second: Math.min(60, Math.max(1, seconds)) }, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}) }),
+      body: JSON.stringify({ msg_type: 6, input_notify: { input_type: 1, input_second: Math.min(60, Math.max(1, seconds)) }, ...replySource(msg, seq) }),
       signal: AbortSignal.timeout(20_000),
     });
     const data: any = await response.json().catch(() => ({}));
@@ -223,7 +228,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
       try {
         response = await this.request(`${this.apiBase}/v2/users/${encodeURIComponent(msg.conversationOpenid)}/stream_messages`, {
           method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
-          body: JSON.stringify({ input_mode: "replace", input_state: state, index, content_type: "markdown", content_raw: content, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}), ...(streamMsgId ? { stream_msg_id: streamMsgId } : {}) }),
+          body: JSON.stringify({ input_mode: "replace", input_state: state, index, content_type: "markdown", content_raw: content, ...replySource(msg, seq), ...(streamMsgId ? { stream_msg_id: streamMsgId } : {}) }),
           signal: AbortSignal.timeout(20_000),
         });
       } catch (error) {
@@ -245,8 +250,8 @@ export class QqClient extends EventEmitter<ClientEvents> {
   async reply(msg: QqInbound, text: string, seq: number, keyboard?: QqKeyboard, markdown = false): Promise<void> {
     const token = await this.getToken();
     const base = msg.kind === "group" ? `/v2/groups/${encodeURIComponent(msg.conversationOpenid)}/messages` : `/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`;
-    const source = msg.interactionId ? { event_id: msg.interactionId } : msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {};
-    const reference = this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
+    const source = replySource(msg, seq);
+    const reference = !msg.activeOnly && this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
     // Never automatically retry: a timeout may mean QQ already accepted the message.
     const response = await this.request(`${this.apiBase}${base}`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
@@ -358,7 +363,7 @@ export class QqClient extends EventEmitter<ClientEvents> {
     }
     const response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ msg_type: 7, media: { file_info: fileInfo }, ...(msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {}) }),
+      body: JSON.stringify({ msg_type: 7, media: { file_info: fileInfo }, ...replySource(msg, seq) }),
       signal: AbortSignal.timeout(20_000),
     });
     const result: any = await response.json().catch(() => ({}));
@@ -427,8 +432,8 @@ export class QqClient extends EventEmitter<ClientEvents> {
     }
     const token = await this.getToken();
     const scope = msg.kind === "group" ? `groups/${encodeURIComponent(msg.conversationOpenid)}` : `users/${encodeURIComponent(msg.conversationOpenid)}`;
-    const source = msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {};
-    const reference = this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
+    const source = replySource(msg, seq);
+    const reference = !msg.activeOnly && this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
     const response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ msg_type: 8, card: { type: "tuwen", content: { title, description, url: card.url, pic_url: card.picUrl } }, ...source, ...reference }),

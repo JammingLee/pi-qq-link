@@ -14,6 +14,8 @@ export type QqInbound = {
   messageSeq: string;
   referenceId?: string;
   interactionId?: string;
+  /** Scheduled reminders use a synthetic messageId for dedupe, never as a QQ passive reply id. */
+  activeOnly?: boolean;
   attachments: QqAttachment[];
 };
 

@@ -44,6 +44,7 @@
 - `maxReplyChunks`：单次回复最大分片数。
 - `replyFormat`：`markdown` 或 `text`。
 - `replyLayout`：`auto`、`mobile`、`desktop`、`text` 或 `markdown`，默认 `auto`；auto 会根据短文本、结构化内容、表格、代码和长度自动选择。mobile 使用移动端友好 Markdown。
+- `scenes.c2c` / `scenes.group`：场景独立配置，支持 `streamReplies`、`replyLayout`、`progressNotifySec`、`maxReplyChunks`、`quickActions`。群聊默认最多 2 条、desktop 排版、非流式。
 - `streamReplies`：单聊官方流式回复，默认 `true`；可用 `/stream off` 关闭。
 - `quickActions`：是否每次回复显示快捷按钮，默认 `false`。
 

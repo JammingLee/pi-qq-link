@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.3] - 2026-12-11
+
+### Added
+
+- Separate `scenes.c2c` and `scenes.group` settings for streaming, layout, progress interval, reply chunk limit and quick actions.
+- Group chats now default to at most two reply chunks, desktop layout and no streaming.
+- Group-chat system prompt now favors compact, single-message answers and concise summaries.
+
 ## [1.4.2] - 2026-12-11
 
 ### Fixed
@@ -263,7 +271,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.4.2...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.4.3...HEAD
+[1.4.3]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.3
 [1.4.2]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.2
 [1.4.1]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.1
 [1.4.0]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.0

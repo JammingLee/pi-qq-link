@@ -90,6 +90,10 @@ journalctl --user -u pi-qq-link -n 100
 
 `1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。查看 `connection.identify`、`connection.invalid_session`、`connection.heartbeat_timeout` 日志。
 
+## 群聊分段过多
+
+`1.4.3` 起群聊默认 `maxReplyChunks=2`、`replyLayout=desktop`、`streamReplies=false`，并通过群聊系统提示优先输出一条完整简洁回复。可在 `scenes.group` 中调整；不建议为了少分段而把单条消息撑到未知长度上限。
+
 ## 回复排版
 
 `1.4.0` 起默认 `replyLayout=auto`：短句用纯文本，结构化内容用 Markdown，表格转项目符号，代码块转纯文本。`1.4.1` 起 `mobile` 使用移动端友好 Markdown。私聊可用 `/layout mobile|desktop|text|markdown|auto` 手动切换。QQ 不提供可靠客户端类型，因此 mobile/desktop 是手动配置，不是自动识别。

@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
+export type SceneSettings = Pick<BridgeConfig, "streamReplies" | "replyLayout" | "progressNotifySec" | "maxReplyChunks" | "quickActions">;
+
 export type BridgeConfig = {
   appId: string;
   appSecret: string;
@@ -26,6 +28,7 @@ export type BridgeConfig = {
   quoteReplies: boolean;
   verifyMarkdownImages: boolean;
   allowMentionAll: boolean;
+  scenes: Record<"c2c" | "group", SceneSettings>;
 };
 
 export const CONFIG_DIR = process.env.PI_QQ_CONFIG_DIR || join(homedir(), ".pi", "agent", "qq");
@@ -39,6 +42,10 @@ const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
   workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
+  scenes: {
+    c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+    group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
+  },
 };
 
 function list(value: unknown): string[] {
@@ -62,7 +69,7 @@ function num(value: unknown, fallback: number, min: number, max: number) {
   return n;
 }
 
-export type RuntimeState = { version: 1; config: Partial<Omit<BridgeConfig, "appId" | "appSecret" | "sandbox" | "autoStart">>; workspaces: Record<string, string> };
+export type RuntimeState = { version: 1; config: Partial<Omit<BridgeConfig, "appId" | "appSecret" | "sandbox" | "autoStart" | "scenes">> & { scenes?: Partial<Record<"c2c" | "group", Partial<SceneSettings>>> }; workspaces: Record<string, string> };
 const runtimeDefaults: RuntimeState = { version: 1, config: {}, workspaces: {} };
 
 export function readRuntimeState(): RuntimeState {
@@ -75,6 +82,21 @@ export function writeRuntimeState(value: RuntimeState) {
   const temp = `${RUNTIME_PATH}.${process.pid}.tmp`;
   writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   chmodSync(temp, 0o600); renameSync(temp, RUNTIME_PATH);
+}
+
+function sceneSettings(value: unknown, fallback: SceneSettings): SceneSettings {
+  const raw = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return {
+    streamReplies: typeof raw.streamReplies === "boolean" ? raw.streamReplies : fallback.streamReplies,
+    replyLayout: ["auto", "mobile", "desktop", "text", "markdown"].includes(String(raw.replyLayout)) ? raw.replyLayout as SceneSettings["replyLayout"] : fallback.replyLayout,
+    progressNotifySec: num(raw.progressNotifySec, fallback.progressNotifySec, 0, 3600),
+    maxReplyChunks: num(raw.maxReplyChunks, fallback.maxReplyChunks, 1, 5),
+    quickActions: typeof raw.quickActions === "boolean" ? raw.quickActions : fallback.quickActions,
+  };
+}
+
+export function configForScene(config: BridgeConfig, kind: "c2c" | "group"): BridgeConfig & SceneSettings {
+  return { ...config, ...config.scenes[kind] };
 }
 
 export function loadConfig(): BridgeConfig | null {
@@ -110,6 +132,22 @@ export function loadConfig(): BridgeConfig | null {
     quoteReplies: disk.quoteReplies === true,
     verifyMarkdownImages: disk.verifyMarkdownImages !== false,
     allowMentionAll: disk.allowMentionAll === true,
+    scenes: {
+      c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+      group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
+    },
+  };
+  const baseScene: SceneSettings = {
+    streamReplies: config.streamReplies,
+    replyLayout: config.replyLayout,
+    progressNotifySec: config.progressNotifySec,
+    maxReplyChunks: config.maxReplyChunks,
+    quickActions: config.quickActions,
+  };
+  const diskScenes = disk.scenes && typeof disk.scenes === "object" ? disk.scenes as Record<string, unknown> : {};
+  config.scenes = {
+    c2c: sceneSettings(diskScenes.c2c, baseScene),
+    group: sceneSettings(diskScenes.group, { ...baseScene, streamReplies: false, replyLayout: "desktop", maxReplyChunks: 2, quickActions: false }),
   };
   const runtime = readRuntimeState().config;
   if (runtime.allowedUserOpenids) config.allowedUserOpenids = list(runtime.allowedUserOpenids);
@@ -130,7 +168,13 @@ export function loadConfig(): BridgeConfig | null {
   if (runtime.dangerousConfirm !== undefined) config.dangerousConfirm = runtime.dangerousConfirm !== false;
   if (runtime.quoteReplies !== undefined) config.quoteReplies = runtime.quoteReplies !== false;
   if (runtime.verifyMarkdownImages !== undefined) config.verifyMarkdownImages = runtime.verifyMarkdownImages !== false;
-  if (runtime.allowMentionAll !== undefined) config.allowMentionAll = runtime.allowMentionAll === true;
+  if (runtime.allowMentionAll !== undefined) config.allowMentionAll = runtime.allowMentionAll !== false;
+  if (runtime.scenes) {
+    config.scenes = {
+      c2c: sceneSettings(runtime.scenes.c2c, config.scenes.c2c),
+      group: sceneSettings(runtime.scenes.group, config.scenes.group),
+    };
+  }
   return config;
 }
 

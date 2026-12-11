@@ -10,7 +10,7 @@ process.env.PI_QQ_CONFIG_DIR = join(testRoot, "config");
 process.on("exit", () => rmSync(testRoot, { recursive: true, force: true }));
 const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey, filterRemoteTools } = await import("../src/security.ts");
 const { chunkReply, chunkMarkdownReply, markdownForQq, plainTextForQq, DedupeStore, ConversationManager, summarizeSessionMessage } = await import("../src/conversation.ts");
-const { loadConfig, saveConfig, CONFIG_PATH } = await import("../src/config.ts");
+const { loadConfig, saveConfig, configForScene, CONFIG_PATH } = await import("../src/config.ts");
 const { QqClient } = await import("../src/qq-client.ts");
 const { GatewayLease, readGateway, writeGateway } = await import("../src/gateway.ts");
 const { logEvent, readRecentEvents } = await import("../src/logger.ts");
@@ -20,7 +20,7 @@ const { describeAttachments, prepareAttachments } = await import("../src/attachm
 const { createSkillToolExtension, validateSkillProgram } = await import("../src/skill-exec.ts");
 const { createQqMediaToolExtension } = await import("../src/media-tool.ts");
 const { createQQMentionToolExtension } = await import("../src/mention-tool.ts");
-const { ReminderScheduler, parseReminderTime } = await import("../src/scheduler.ts");
+const { ReminderScheduler, reminderInbound, parseReminderTime } = await import("../src/scheduler.ts");
 const { QQFormManager } = await import("../src/forms.ts");
 const { FormStore } = await import("../src/form-store.ts");
 const { rateLimitPolicy } = await import("../src/rate-limit.ts");
@@ -31,6 +31,7 @@ const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
   allowedUserOpenids: ["u1"], allowedGroupOpenids: ["g1"], allowedTools: ["read"],
   workspace: tmpdir(), promptTimeoutSec: 30, progressNotifySec: 0, maxQueuedMessages: 5, maxReplyChunks: 4, replyFormat: "markdown", replyLayout: "auto", streamReplies: true, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: true, verifyMarkdownImages: true, allowMentionAll: false,
+  scenes: { c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 0, maxReplyChunks: 4, quickActions: false }, group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 0, maxReplyChunks: 2, quickActions: false } },
 };
 const group = parseInbound("GROUP_AT_MESSAGE_CREATE", {
   id: "m1", content: " hello ", group_openid: "g1", message_type: 0,
@@ -200,6 +201,17 @@ test("new session stops an active run before rebuilding", async () => {
   assert.equal(aborted, true);
   assert.equal(manager.isBusy(c2c), false);
   manager.stop();
+});
+
+test("scene settings separate private and group reply behavior", () => {
+  assert.equal(configForScene(config, "c2c").maxReplyChunks, 4);
+  assert.equal(configForScene(config, "group").maxReplyChunks, 2);
+  assert.equal(configForScene(config, "group").streamReplies, false);
+  writeFileSync(CONFIG_PATH, JSON.stringify({ appId: "test", appSecret: "secret", scenes: { group: { maxReplyChunks: 1 } } }));
+  const loaded = loadConfig()!;
+  assert.equal(loaded.scenes.group.maxReplyChunks, 1);
+  assert.equal(loaded.scenes.c2c.maxReplyChunks, 3);
+  saveConfig(config);
 });
 
 test("config persists with private permissions", () => {
@@ -661,6 +673,13 @@ test("client sends markdown keyboards and acknowledges interactions", async () =
   assert.match(acknowledged.url, /interactions\/i%2F1$/); assert.deepEqual(acknowledged.body, { code: 0 });
 });
 
+test("scheduled reminders keep a synthetic dedupe id but send actively", () => {
+  const msg = reminderInbound({ id: "abc12345", kind: "group", conversationOpenid: "g1", authorOpenid: "u1", text: "测试", at: 1234, mode: "prompt", repeat: "daily", status: "pending", createdAt: 1 });
+  assert.equal(msg.messageId, "reminder-abc12345-1234");
+  assert.equal(msg.eventId, msg.messageId);
+  assert.equal(msg.activeOnly, true);
+});
+
 test("client sends active messages without a passive msg_id", async () => {
   let sent: any;
   const fetcher = (async (url: any, init: any) => {
@@ -678,6 +697,11 @@ test("client sends active messages without a passive msg_id", async () => {
   await client.reply({ ...c2c, messageId: "interaction-1", interactionId: "interaction-1" }, "互动优先回复", 1, undefined, true);
   assert.equal(sent.event_id, "interaction-1");
   assert.equal(sent.msg_id, undefined);
+  await client.reply({ ...group, messageId: "reminder-synthetic", activeOnly: true, referenceId: "42" }, "定时主动消息", 1, undefined, true);
+  assert.equal(sent.msg_id, undefined);
+  assert.equal(sent.msg_seq, undefined);
+  assert.equal(sent.event_id, undefined);
+  assert.equal(sent.message_reference, undefined);
 });
 
 test("client streams C2C markdown updates and final state", async () => {
@@ -739,6 +763,8 @@ test("client uploads and sends group files as rich media", async () => {
   assert.equal(sent.msg_id, "m1"); assert.equal(sent.msg_seq, 1);
   await client.sendMedia(group, file, 1, 2);
   assert.equal(upload.file_type, 1); assert.equal(sent.msg_seq, 2);
+  await client.sendFile({ ...group, activeOnly: true }, file, 1);
+  assert.equal(sent.msg_id, undefined); assert.equal(sent.msg_seq, undefined);
 });
 
 test("attachment downloads reject oversized files before reading them", async () => {

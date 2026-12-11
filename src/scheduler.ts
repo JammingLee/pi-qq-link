@@ -36,6 +36,22 @@ function write(value: Reminder[]) {
   chmodSync(temp, 0o600); renameSync(temp, FILE);
 }
 
+export function reminderInbound(reminder: Reminder): QqInbound {
+  return {
+    kind: reminder.kind,
+    eventId: `reminder-${reminder.id}-${reminder.at}`,
+    messageId: `reminder-${reminder.id}-${reminder.at}`,
+    activeOnly: true,
+    authorOpenid: reminder.authorOpenid,
+    conversationOpenid: reminder.conversationOpenid,
+    content: reminder.mode === "prompt" ? reminder.text : "",
+    timestamp: new Date().toISOString(),
+    messageType: 0,
+    messageSeq: "",
+    attachments: [],
+  };
+}
+
 export class ReminderScheduler {
   private timer?: ReturnType<typeof setInterval>;
   private send: (reminder: Reminder) => Promise<void>;

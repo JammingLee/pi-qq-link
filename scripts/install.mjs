@@ -284,6 +284,10 @@ async function configure() {
     quoteReplies: false,
     verifyMarkdownImages: true,
     allowMentionAll: false,
+    scenes: {
+      c2c: { streamReplies: true, replyLayout: "auto", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
+      group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
+    },
   };
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const temp = `${configPath}.${process.pid}.tmp`;
