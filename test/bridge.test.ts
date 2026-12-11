@@ -25,7 +25,7 @@ const { QQFormManager } = await import("../src/forms.ts");
 const { FormStore } = await import("../src/form-store.ts");
 const { rateLimitPolicy } = await import("../src/rate-limit.ts");
 const { pythonBin } = await import("../src/dependencies.ts");
-const { StreamFallbackPolicy } = await import("../src/stream-policy.ts");
+const { StreamFallbackPolicy, inputNotifyAllowed, streamingAllowed } = await import("../src/stream-policy.ts");
 
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
@@ -441,6 +441,22 @@ test("failed reminders back off and remain retryable", async () => {
   assert.equal(scheduler.list(c2c).some((item) => item.id === reminder.id), false);
 });
 
+test("scheduler does not trigger the same reminder while it is running", async () => {
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const scheduler = new ReminderScheduler(async () => { calls++; await gate; });
+  const reminder = scheduler.add({ kind: "c2c", conversationOpenid: "u1", authorOpenid: "u1", text: "并发锁测试", at: Date.now() + 20 });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const first = scheduler.runDue();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await scheduler.runDue();
+  assert.equal(calls, 1);
+  release();
+  await first;
+  assert.equal(scheduler.list(c2c).some((item) => item.id === reminder.id), false);
+});
+
 test("form metadata persists across bridge restarts", () => {
   const file = join(testRoot, "forms.json");
   const first = new FormStore(file);
@@ -705,6 +721,14 @@ test("scheduled reminders keep a synthetic dedupe id but send actively", () => {
   assert.equal(msg.messageId, "reminder-abc12345-1234");
   assert.equal(msg.eventId, msg.messageId);
   assert.equal(msg.activeOnly, true);
+});
+
+test("scheduled reminders disable passive streaming and input status", () => {
+  const reminder = reminderInbound({ id: "abc12345", kind: "c2c", conversationOpenid: "u1", authorOpenid: "u1", text: "测试", at: 1234, mode: "prompt", repeat: "daily", status: "pending", createdAt: 1 });
+  assert.equal(streamingAllowed(reminder, config, false), false);
+  assert.equal(inputNotifyAllowed(reminder), false);
+  assert.equal(streamingAllowed(c2c, { streamReplies: true, replyFormat: "markdown" }, false), true);
+  assert.equal(inputNotifyAllowed(c2c), true);
 });
 
 test("client sends active messages without a passive msg_id", async () => {

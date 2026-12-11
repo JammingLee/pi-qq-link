@@ -57,6 +57,7 @@ export function reminderInbound(reminder: Reminder): QqInbound {
 export class ReminderScheduler {
   private timer?: ReturnType<typeof setInterval>;
   private send: (reminder: Reminder) => Promise<void>;
+  private inFlight = new Set<string>();
   constructor(send: (reminder: Reminder) => Promise<void>) { this.send = send; }
 
   start() {
@@ -103,6 +104,8 @@ export class ReminderScheduler {
         if (item) { if (item.repeat === "none" || (item.until && nextReminderAt(item) > item.until)) item.status = "cancelled"; else item.at = nextReminderAt(item); write(items); }
         continue;
       }
+      if (this.inFlight.has(reminder.id)) continue;
+      this.inFlight.add(reminder.id);
       try {
         await this.send(reminder);
         const items = read(); const item = items.find((entry) => entry.id === reminder.id);
@@ -125,6 +128,8 @@ export class ReminderScheduler {
           item.retryAt = Date.now() + Math.min(3_600_000, 60_000 * 2 ** Math.min(item.attempts - 1, 6));
           write(items);
         }
+      } finally {
+        this.inFlight.delete(reminder.id);
       }
     }
   }

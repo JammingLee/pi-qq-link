@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.6] - 2026-12-11
+
+### Fixed
+
+- Scheduled reminders now bypass passive streaming and input-status APIs, using active messages only.
+- Centralized streaming/input-notify eligibility checks to prevent synthetic reminder IDs from entering passive reply paths.
+
 ## [1.4.5] - 2026-12-11
 
 ### Fixed
@@ -283,7 +290,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Default configuration grants read-only file tools only.
 - Dangerous Bash commands require explicit confirmation by default.
 
-[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.4.5...HEAD
+[Unreleased]: https://github.com/JammingLee/pi-qq-link/compare/v1.4.6...HEAD
+[1.4.6]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.6
 [1.4.5]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.5
 [1.4.4]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.4
 [1.4.3]: https://github.com/JammingLee/pi-qq-link/releases/tag/v1.4.3

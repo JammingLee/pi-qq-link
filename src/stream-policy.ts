@@ -1,4 +1,15 @@
+import type { BridgeConfig } from "./config.ts";
+import type { QqInbound } from "./security.ts";
+
 export const STREAM_FALLBACK_NOTICE = "上一条流式回复不完整，请以下一条完整回复为准。";
+
+export function streamingAllowed(msg: QqInbound, config: Pick<BridgeConfig, "streamReplies" | "replyFormat">, circuitOpen: boolean): boolean {
+  return msg.kind === "c2c" && !msg.activeOnly && config.streamReplies && config.replyFormat === "markdown" && !circuitOpen;
+}
+
+export function inputNotifyAllowed(msg: QqInbound): boolean {
+  return msg.kind === "c2c" && !msg.activeOnly;
+}
 
 export class StreamFallbackPolicy {
   private failures = 0;

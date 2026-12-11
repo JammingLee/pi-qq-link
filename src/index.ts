@@ -15,7 +15,7 @@ import { logEvent, readRecentEvents } from "./logger.ts";
 import { ReminderScheduler, reminderInbound, parseReminderTime, type Reminder } from "./scheduler.ts";
 import { QQFormManager } from "./forms.ts";
 import { FormStore, FormAnswerMailbox } from "./form-store.ts";
-import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy } from "./stream-policy.ts";
+import { STREAM_FALLBACK_NOTICE, StreamFallbackPolicy, inputNotifyAllowed, streamingAllowed } from "./stream-policy.ts";
 import { SerialOutputQueue, TaskStateMachine } from "./task-state.ts";
 import { renderLayout, type LayoutMode } from "./layout.ts";
 
@@ -537,11 +537,11 @@ export default function qqBridge(pi: ExtensionAPI) {
         const sceneConfig = configForScene(config, msg.kind);
         taskStates.start(taskKey, startedAt);
         logEvent("task.started", { messageId: msg.messageId, session: taskKey });
-        const useStream = !msg.activeOnly && msg.kind === "c2c" && sceneConfig.streamReplies && sceneConfig.replyFormat === "markdown" && streamPolicy.canStream();
+        const useStream = streamingAllowed(msg, sceneConfig, !streamPolicy.canStream());
         let inputTimer: ReturnType<typeof setInterval> | undefined;
         let inputRefreshes = 0;
         const refreshInput = async () => {
-          if (msg.kind !== "c2c" || msg.activeOnly || inputRefreshes >= 2) return;
+          if (!inputNotifyAllowed(msg) || inputRefreshes >= 2) return;
           inputRefreshes++;
           try {
             await client.inputNotify(msg, 60, conversations.dedupe.nextSeq(msg));

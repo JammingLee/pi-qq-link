@@ -90,6 +90,10 @@ journalctl --user -u pi-qq-link -n 100
 
 `1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。查看 `connection.identify`、`connection.invalid_session`、`connection.heartbeat_timeout` 日志。
 
+## 定时任务发送失败
+
+定时任务使用合成 ID 去重，但该 ID 不是 QQ `msg_id`。`1.4.6` 起定时任务统一走主动消息，不携带合成 `msg_id`，并禁用流式和输入状态接口，避免 `40034024` 以及降级重试重复失败。
+
 ## 会话名称未显示
 
 `/name` 设置的是 Pi 会话名称。`1.4.5` 起 `/resume` 会优先显示该名称；旧版本只显示首条消息摘要，因此看起来像“命名会话消失”。如果仍看不到，确认会话属于当前工作区且在前 10 条最近会话内。
