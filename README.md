@@ -1,6 +1,6 @@
 # Pi QQ Link
 
-> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.5.3`。
+> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.5.4`。
 
 让本机 [Pi](https://pi.dev) 通过 **QQ 群聊（@机器人）和单聊** 收发消息的本地桥接。QQ 连接运行在独立后台守护进程中，不需要保持 Pi 终端打开。
 

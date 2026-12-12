@@ -39,6 +39,8 @@ try {
   let progressSent = false;
   const queue = new SerialOutputQueue();
   await queue.run("live-regression", async () => { if (gate.canSend) progressSent = true; });
+  if (!progressSent) throw new Error("进度发送检查失败");
+  progressSent = false;
   gate.cancel();
   await queue.run("live-regression", async () => { if (gate.canSend) progressSent = true; });
   if (progressSent) throw new Error("进度取消检查失败");
