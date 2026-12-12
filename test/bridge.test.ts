@@ -28,6 +28,7 @@ const { pythonBin } = await import("../src/dependencies.ts");
 const { StreamFallbackPolicy, inputNotifyAllowed, streamingAllowed } = await import("../src/stream-policy.ts");
 const { TaskJournal } = await import("../src/task-journal.ts");
 const { terminateProcessTree } = await import("../src/process-tree.ts");
+const { parseTemplateArgs, substituteTemplateArgs, expandPromptTemplate } = await import("../src/prompt-templates.ts");
 
 const config: BridgeConfig = {
   appId: "test", appSecret: "secret", sandbox: true, autoStart: true,
@@ -123,6 +124,52 @@ test("image attachments become visual prompt input even with a wrong MIME type",
   assert.equal(prepared.images[0].mimeType, "image/png");
   assert.equal(prepared.images[0].data, png.toString("base64"));
   assert.match(prepared.text, /视觉输入/);
+});
+
+test("prompt template expansion follows Pi argument and substitution rules", () => {
+  assert.deepEqual(parseTemplateArgs('concurrency "API compatibility" \'\''), ["concurrency", "API compatibility", ""]);
+  assert.deepEqual(parseTemplateArgs('"say \\"hi\\"" doesn\'t'), ['say "hi"', "doesn't"]);
+  assert.deepEqual(parseTemplateArgs('"unclosed value'), ['"unclosed', "value"]);
+  assert.equal(substituteTemplateArgs('$1 | $2 | $@ | $ARGUMENTS | ${1:-fallback} | ${@:2} | ${@:2:1}', ["one", "two words", "three"]), "one | two words | one two words three | one two words three | one | two words three | two words");
+  assert.equal(substituteTemplateArgs("${1:-$@}", ["one"]), "one");
+  const templates = [{ name: "review", content: "Review ${1:-correctness}: $@" }];
+  assert.deepEqual(expandPromptTemplate('/review "API compatibility"', templates), { template: templates[0], text: "Review API compatibility: API compatibility" });
+  assert.equal(expandPromptTemplate('/Review', templates), null);
+  assert.equal(expandPromptTemplate('/unknown', templates), null);
+});
+
+test("QQ sessions load and refresh Pi prompt templates without a daemon restart", async () => {
+  const manager = new ConversationManager(config);
+  const templates: any[] = [];
+  let reloads = 0;
+  const session = { resourceLoader: {
+    getPrompts: () => ({ prompts: templates, diagnostics: [] }),
+    reload: async () => { reloads++; templates.push({ name: "stepfun", description: "查询额度", content: "查询 $1" }); },
+  } };
+  (manager as any).sessions.set(sessionKey(c2c), Promise.resolve(session));
+  (manager as any).activeWorkspaces.set(sessionKey(c2c), config.workspace);
+  assert.equal((await manager.expandPromptTemplate(c2c, "/stepfun"))?.text, "查询 ");
+  assert.equal(reloads, 1);
+  assert.equal((await manager.expandPromptTemplate(c2c, "/stepfun 剩余"))?.text, "查询 剩余");
+  assert.equal(reloads, 1);
+  assert.equal((await manager.prompts(c2c, true))[0].name, "stepfun");
+  assert.equal(reloads, 2);
+  manager.stop();
+});
+
+test("QQ slash dispatch prefers built-ins and routes matching Pi templates to the agent", async () => {
+  const client = { reply: async () => { throw new Error("handler must not send directly"); } } as unknown as InstanceType<typeof QqClient>;
+  const calls: string[] = [];
+  const manager = {
+    prompts: async (_msg: unknown, refresh: boolean) => { calls.push(`prompts:${refresh}`); return [{ name: "stepfun", description: "查询额度", argumentHint: "[条件]", content: "额度" }]; },
+    expandPromptTemplate: async (_msg: unknown, input: string) => input === "/stepfun" ? { template: { name: "stepfun", filePath: "/tmp/stepfun.md" }, text: "查询额度" } : null,
+  } as unknown as InstanceType<typeof ConversationManager>;
+  const onPrompt = async (expanded: { text: string }) => { calls.push(`prompt:${expanded.text}`); };
+  assert.equal(await handleSlashCommand("help", config, c2c, client, manager, undefined, undefined, undefined, onPrompt), formatHelp(config));
+  assert.match((await handleSlashCommand("prompts", config, c2c, client, manager)) || "", /stepfun.*查询额度/);
+  assert.equal(await handleSlashCommand("stepfun", config, c2c, client, manager, undefined, undefined, undefined, onPrompt), null);
+  assert.match((await handleSlashCommand("missing", config, c2c, client, manager, undefined, undefined, undefined, onPrompt)) || "", /未知命令/);
+  assert.deepEqual(calls, ["prompts:true", "prompt:查询额度"]);
 });
 
 test("shared skills execute through a scoped non-shell tool", async () => {

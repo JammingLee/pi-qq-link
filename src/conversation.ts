@@ -12,6 +12,7 @@ import { createReminderToolExtension } from "./reminder-tool.ts";
 import { createQQFormToolExtension } from "./forms-tool.ts";
 import { createQQCardToolExtension } from "./card-tool.ts";
 import { createQQMentionToolExtension } from "./mention-tool.ts";
+import { expandPromptTemplate as expandLoadedPromptTemplate, type QqPromptTemplate } from "./prompt-templates.ts";
 import type { ReminderScheduler } from "./scheduler.ts";
 import { logEvent } from "./logger.ts";
 import { terminateDescendants } from "./process-tree.ts";
@@ -302,7 +303,7 @@ export class ConversationManager {
         return filterRemoteTools(tools);
       };
       loader = new DefaultResourceLoader({
-        cwd: workspace, agentDir: getAgentDir(), noExtensions: false, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+        cwd: workspace, agentDir: getAgentDir(), noExtensions: false, noPromptTemplates: false, noThemes: true, noContextFiles: true,
         systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. For local screenshots or charts that should appear inside Markdown, use qq_markdown_image to upload them to QQ material management. For a news item, report result or link preview, use qq_send_card. To mention a group member or the whole group, use qq_mention; @everyone is disabled unless the owner explicitly enables it. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. When the user authorizes a multi-step plan, acknowledge once with a short receipt such as “已收到，正在执行”, then execute without repeating the full instruction. Finish with a concise per-item report and verification evidence. Never claim an action completed unless it was actually executed and verified. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.${msg.kind === "group" ? " Group chat style: keep the reply compact and preferably one complete message. Avoid long reports, repeated progress text and unnecessary nesting. If details are long, give a short summary first and offer the full report as a file." : ""}`,
         extensionFactories: [
           (pi) => {
@@ -565,6 +566,23 @@ export class ConversationManager {
   async skills(msg: QqInbound) {
     const session = await this.session(msg);
     return session.resourceLoader.getSkills().skills;
+  }
+
+  async prompts(msg: QqInbound, refresh = false): Promise<QqPromptTemplate[]> {
+    const session = await this.session(msg);
+    if (refresh) await session.resourceLoader.reload();
+    return session.resourceLoader.getPrompts().prompts;
+  }
+
+  async expandPromptTemplate(msg: QqInbound, input: string) {
+    const session = await this.session(msg);
+    let expanded = expandLoadedPromptTemplate(input, session.resourceLoader.getPrompts().prompts);
+    // Picking up a template added after this session started must not require a daemon restart.
+    if (!expanded) {
+      await session.resourceLoader.reload();
+      expanded = expandLoadedPromptTemplate(input, session.resourceLoader.getPrompts().prompts);
+    }
+    return expanded;
   }
 
   async status(msg: QqInbound) {

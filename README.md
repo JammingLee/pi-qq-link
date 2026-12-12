@@ -1,6 +1,6 @@
 # Pi QQ Link
 
-> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.5.1`。
+> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.5.2`。
 
 让本机 [Pi](https://pi.dev) 通过 **QQ 群聊（@机器人）和单聊** 收发消息的本地桥接。QQ 连接运行在独立后台守护进程中，不需要保持 Pi 终端打开。
 
@@ -215,7 +215,28 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 | `/config` | 查看或修改运行时配置，仅私聊 |
 | `/commands` | 查看完整命令 |
 | `/skills` | 查看继承的共享技能 |
+| `/prompts` | 刷新并列出 Pi Prompt Templates |
+| `/模板名 [参数]` | 执行对应的 Pi Prompt Template，如 `/stepfun` |
 | `/logs [行数]` | 查看最近日志 |
+
+### Pi Prompt Templates
+
+QQ 会话会继承 Pi 的用户级、项目级和包内 Prompt Templates。模板文件名就是命令名，例如 `~/.pi/agent/prompts/stepfun.md` 可通过 `/stepfun` 调用。
+
+- 桥接内置命令优先；同名模板不会覆盖 `/new`、`/status` 等命令。
+- 支持 Pi 的参数语法：`$1`、`$@`、`$ARGUMENTS`、`${1:-默认值}` 和 `${@:N:L}`。
+- 参数支持引号；命令名区分大小写，与 Pi 一致。
+- 新增加的模板会自动发现，无需重启后台。修改已有模板后，先发送 `/prompts` 刷新，再调用。
+- 模板展开后仍经过 QQ 的白名单、工具策略、危险命令确认和日志流程。
+- 项目模板遵循 Pi 的项目信任设置，不会绕过项目信任。
+
+示例：
+
+```text
+/prompts
+/stepfun
+/review "API compatibility"
+```
 
 ## Pi 终端命令
 

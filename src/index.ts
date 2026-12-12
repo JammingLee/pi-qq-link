@@ -56,7 +56,7 @@ async function showResumePage(requestedPage: number, msg: QqInbound, client: QqC
   return null;
 }
 
-export async function handleSlashCommand(input: string, config: BridgeConfig, msg: QqInbound, client: QqClient, manager: ConversationManager, buttons?: CommandButtons, scheduler?: ReminderScheduler, taskLine?: string): Promise<string | null> {
+export async function handleSlashCommand(input: string, config: BridgeConfig, msg: QqInbound, client: QqClient, manager: ConversationManager, buttons?: CommandButtons, scheduler?: ReminderScheduler, taskLine?: string, onPromptTemplate?: (expanded: { template: { name: string; filePath?: string }; text: string }) => Promise<void>): Promise<string | null> {
   const [action = "", ...rest] = input.split(/\s+/);
   const arg = rest.join(" ");
   const cmd = action.toLowerCase();
@@ -67,6 +67,10 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
       case "skills": {
         const skills = await manager.skills(msg);
         return skills.length ? ["共享技能：", ...skills.map((skill) => `${skill.name} - ${skill.description}\n路径：${skill.filePath}`)].join("\n") : "未发现共享技能。";
+      }
+      case "prompts": {
+        const templates = await manager.prompts(msg, true);
+        return templates.length ? ["**Pi Prompt Templates（已刷新）**", ...templates.map((template) => `/${template.name}${template.argumentHint ? ` ${template.argumentHint}` : ""} - ${template.description || "无描述"}`)].join("\n") : "未发现 Pi Prompt Templates。";
       }
       case "name": {
         if (!arg) return `当前会话名称：${await manager.sessionName(msg) || "未命名"}`;
@@ -206,7 +210,17 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
         setTimeout(() => requestRestart().catch(() => {}), 100);
         return null;
       }
-      default: return "未知命令。使用 /commands 查看完整命令列表。";
+      default: {
+        if (onPromptTemplate) {
+          const expanded = await manager.expandPromptTemplate(msg, `/${input}`);
+          if (expanded) {
+            logEvent("message.prompt_template", { messageId: msg.messageId, name: expanded.template.name, path: expanded.template.filePath });
+            await onPromptTemplate(expanded);
+            return null;
+          }
+        }
+        return "未知命令。使用 /commands 查看桥接命令，或发送 /prompts 查看 Pi 模板。";
+      }
     }
   } catch (error) {
     logEvent("message.command_failed", { input, error: error instanceof Error ? error.message : String(error) });
@@ -269,6 +283,7 @@ export function formatHelp(config: BridgeConfig) {
     "/config clear [key|all] - 清除运行时覆盖（仅私聊）",
     "/commands - 查看完整命令列表；/help 同义",
     "/skills - 列出当前 QQ 会话继承的全局共享技能",
+    "/prompts - 刷新并列出 Pi Prompt Templates；/模板名 参数 - 执行对应模板",
     "",
     "**桥接管理**",
     "/logs [行数] - 查看最近日志",
@@ -547,7 +562,9 @@ export default function qqBridge(pi: ExtensionAPI) {
       if (raw.startsWith("/")) {
         const command = raw.slice(1).trim().split(/\s+/)[0]?.toLowerCase();
         if ((command === "stop" || command === "new") && conversations.isBusy(msg)) taskStates.update(sessionKey(msg), "stopping");
-        const reply = await handleSlashCommand(raw.slice(1).trim(), config, msg, client, conversations, buttons, scheduler, taskLine(msg));
+        const reply = await handleSlashCommand(raw.slice(1).trim(), config, msg, client, conversations, buttons, scheduler, taskLine(msg), async (expanded) => {
+          await handle({ ...msg, content: expanded.text });
+        });
         logEvent("message.command", { messageId: msg.messageId, command: raw });
         if (reply !== null) await client.reply(msg, markdownForQq(reply), 1, undefined, true).catch(() => {});
         return;
@@ -795,7 +812,9 @@ export default function qqBridge(pi: ExtensionAPI) {
       if (interaction.type === 12) {
         const command = String(interaction.featureId || interaction.buttonData || "").replace(/^\//, "");
         if (!command) { await client.reply(msg, "快捷菜单未绑定命令。", 1).catch(() => {}); return; }
-        const reply = await handleSlashCommand(command, config, msg, client, conversations, buttons, scheduler);
+        const reply = await handleSlashCommand(command, config, msg, client, conversations, buttons, scheduler, undefined, async (expanded) => {
+          await handle({ ...msg, content: expanded.text, attachments: [] });
+        });
         if (reply) await replyCommand(client, msg, reply).catch(() => {});
         return;
       }
