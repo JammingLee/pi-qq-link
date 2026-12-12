@@ -44,6 +44,8 @@ function withStoreLock<T>(fn: () => T): T {
   try { return fn(); } finally { try { rmSync(lock, { recursive: true, force: true }); } catch {} }
 }
 
+const SCHEDULED_RESUME_MAX_AGE_MS = 5 * 60 * 1000;
+
 export class DedupeStore {
   private read(): Store { return store(); }
   private write(s: Store) { writeState({ ...s, version: 3 }); }
@@ -74,7 +76,16 @@ export class DedupeStore {
   }
   resumeAnswer(msg: QqInbound): string[] | undefined {
     const old = this.read().messages[dedupeKey(msg)];
-    return old?.answer?.length ? old.answer.slice(old.pendingIndex || 0) : undefined;
+    if (!old?.answer?.length) return undefined;
+    if (msg.activeOnly && Date.now() - old.updatedAt > SCHEDULED_RESUME_MAX_AGE_MS) {
+      withStoreLock(() => {
+        const s = this.read(); const key = dedupeKey(msg); const current = s.messages[key];
+        if (current) s.messages[key] = { ...current, status: "done", answer: undefined, pendingIndex: undefined, stage: undefined, error: "Scheduled delivery expired before resume", updatedAt: Date.now() };
+        this.write(s);
+      });
+      return [];
+    }
+    return old.answer.slice(old.pendingIndex || 0);
   }
   hasAnswer(msg: QqInbound) { return Boolean(this.read().messages[dedupeKey(msg)]?.answer?.length); }
   pendingDeliveries() {

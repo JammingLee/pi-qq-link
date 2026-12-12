@@ -10,7 +10,7 @@ process.env.PI_QQ_CONFIG_DIR = join(testRoot, "config");
 process.on("exit", () => rmSync(testRoot, { recursive: true, force: true }));
 const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey, filterRemoteTools, liveMessage } = await import("../src/security.ts");
 const { chunkReply, chunkMarkdownReply, markdownForQq, plainTextForQq, DedupeStore, ConversationManager, summarizeSessionMessage } = await import("../src/conversation.ts");
-const { loadConfig, saveConfig, configForScene, CONFIG_PATH } = await import("../src/config.ts");
+const { loadConfig, saveConfig, configForScene, CONFIG_PATH, STATE_PATH } = await import("../src/config.ts");
 const { QqClient } = await import("../src/qq-client.ts");
 const { GatewayLease, readGateway, writeGateway } = await import("../src/gateway.ts");
 const { logEvent, readRecentEvents } = await import("../src/logger.ts");
@@ -181,6 +181,18 @@ test("checkpointed answers resume without rerunning and advance delivery", () =>
   d.advance(msg);
   assert.deepEqual(d.resumeAnswer(msg), []);
   assert.equal(d.pendingDeliveries().length, 0);
+});
+
+test("stale scheduled deliveries are skipped instead of resumed after restart", () => {
+  const d = new DedupeStore();
+  const msg = { ...c2c, messageId: "reminder-stale-test", activeOnly: true };
+  assert.equal(d.claim(msg), true);
+  d.checkpointAnswer(msg, ["old weather"]);
+  const state = JSON.parse(readFileSync(STATE_PATH, "utf8"));
+  state.messages[msg.messageId].updatedAt = Date.now() - 10 * 60 * 1000;
+  writeFileSync(STATE_PATH, JSON.stringify(state));
+  assert.deepEqual(d.resumeAnswer(msg), []);
+  assert.equal(d.hasAnswer(msg), false);
 });
 
 test("queue stats exclude the active task and enforce the per-session cap", async () => {

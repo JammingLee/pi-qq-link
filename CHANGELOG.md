@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reused QQ sessions now use the active inbound message for file, media, card, form and mention tools instead of stale `msg_id` / `event_id` values.
 - Invalid or expired passive reply context now falls back once to an active message for text, rich media and card sends.
 - Media send failures are recorded in structured logs for diagnosis.
+- Scheduled prompt deliveries older than five minutes are no longer resumed after restart, preventing stale weather or report pushes.
 
 ## [1.4.7] - 2026-12-11
 
