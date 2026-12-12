@@ -21,7 +21,7 @@ try {
     case "install": { const service = await setAutostart(true); console.log(`${service?.backend || "service"} installed`); break; }
     case "uninstall": { await setAutostart(false); await stopDaemon(); console.log("service uninstalled"); break; }
     case "doctor": { const report = buildDoctorReport(); console.log(JSON.stringify(report, null, 2)); if (report.status === "error") process.exitCode = 1; break; }
-    case "nonstream": console.log(await disableDaemonStreaming()); break; }
+    case "nonstream": console.log(await disableDaemonStreaming()); break;
     case "logs": console.log(`${CONFIG_DIR}/logs`); break;
     default: console.log("Usage: qqctl start|stop|restart|status|install|uninstall|setup|version|logs|doctor|nonstream");
   }

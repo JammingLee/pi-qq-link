@@ -23,13 +23,13 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 ## 固定版本
 
 ```bash
-pi install npm:pi-qq-link@1.4.9
+pi install npm:pi-qq-link@1.4.10
 ```
 
 Git Tag：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.4.9
+pi install git:github.com/JammingLee/pi-qq-link@v1.4.10
 ```
 
 Pi 对 Git Tag 和精确 npm 版本使用固定引用。升级时需要显式安装新版本。
