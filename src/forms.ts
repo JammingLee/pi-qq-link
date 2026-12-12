@@ -68,6 +68,23 @@ export class QQFormManager {
     clearTimeout(form.timer); this.pending.delete(id); this.store?.remove(id); this.mailbox?.put({ id, key, answers: result, at: Date.now() }); form.resolve(result); logEvent("form.answered", { id, key, answers: result }); return result;
   }
 
+  answerRaw(key: string, data: string): boolean {
+    let payload = String(data || "");
+    if (!payload.startsWith("qq:")) {
+      try { const decoded = Buffer.from(payload, "base64url").toString("utf8"); if (decoded.startsWith("qq:")) payload = decoded; } catch { return false; }
+    }
+    const marker = ":answer:";
+    const index = payload.indexOf(marker);
+    if (index < 0) return false;
+    let value = "";
+    try { value = decodeURIComponent(payload.slice(index + marker.length)); } catch { return false; }
+    const formId = value.split(":")[0];
+    const form = this.pending.get(formId);
+    if (!form || form.key !== key) return false;
+    this.answer(key, value);
+    return true;
+  }
+
   async answerText(msg: QqInbound): Promise<boolean> {
     const key = sessionKey(msg);
     for (const [id, form] of this.pending) {

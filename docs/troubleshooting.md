@@ -51,6 +51,10 @@ journalctl --user -u pi-qq-link -n 100
 - 刚安装 FFmpeg/Tesseract 后，请重新打开终端，让 PATH 生效。
 - 检查启动项：`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\pi-qq-link.cmd`。
 
+## 按钮点击失败或提示过期
+
+`1.5.1` 修正互动事件 ID：ACK 使用 `d.id`，被动回复使用外层事件 `id`，避免 `event_id` 无效。表单仍有效时，即使按钮缓存丢失，也会从按钮数据恢复表单答案。按钮无响应时可直接回复“允许/拒绝”或选项文字；若表单已超时，需重新发起。
+
 ## 按钮点击无效
 
 - 确认已订阅 `INTERACTION_CREATE`，并检查 `INTERACTION (1 << 26)` intent。

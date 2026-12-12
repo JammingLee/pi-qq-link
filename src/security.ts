@@ -61,15 +61,16 @@ export function authorize(msg: QqInbound, config: BridgeConfig): string | null {
 }
 
 export type QqInteraction = {
-  id: string; kind: "group" | "c2c"; authorOpenid: string; conversationOpenid: string;
+  id: string; eventId: string; kind: "group" | "c2c"; authorOpenid: string; conversationOpenid: string;
   buttonData: string; buttonId: string; timestamp: string;
   type: number; featureId?: string; messageId?: string; feedbackOpt?: string; checked?: number; action?: string; authorizeScope?: string;
 };
 
 export function parseInteraction(t: string, d: any, envelopeId: string): QqInteraction | null {
   if (t !== "INTERACTION_CREATE" || ![11, 12, 13, 14, 15, 16, 18, 19].includes(Number(d?.type)) || (d.scene !== "group" && d.scene !== "c2c")) return null;
-  const id = String(d?.id || envelopeId || "");
-  if (!id) return null;
+  const interactionId = String(d?.id || "");
+  const eventId = String(envelopeId || interactionId || "");
+  if (!interactionId || !eventId) return null;
   const group = d.scene === "group";
   const authorOpenid = group ? d.group_member_openid : d.user_openid;
   const conversationOpenid = group ? d.group_openid : d.user_openid;
@@ -77,7 +78,7 @@ export function parseInteraction(t: string, d: any, envelopeId: string): QqInter
   if (!authorOpenid || !conversationOpenid) return null;
   if (Number(d.type) === 11 && typeof resolved?.button_data !== "string") return null;
   return {
-    id, kind: group ? "group" : "c2c", authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
+    id: interactionId, eventId, kind: group ? "group" : "c2c", authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
     buttonData: String(resolved?.button_data || ""), buttonId: String(resolved?.button_id || ""), timestamp: String(d.timestamp || ""),
     type: Number(d.type), featureId: resolved?.feature_id ? String(resolved.feature_id) : undefined,
     messageId: resolved?.message_id ? String(resolved.message_id) : undefined,

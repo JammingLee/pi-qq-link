@@ -49,10 +49,12 @@ test("parses group and C2C messages and enforces both whitelists", () => {
   assert.notEqual(sessionKey(group), sessionKey(c2c));
   assert.equal(parseInbound("GROUP_AT_MESSAGE_CREATE", { id: "x", content: "bot", author: { bot: true } }, "e"), null);
   assert.equal(parseInbound("INTERACTION_CREATE", {}, "e"), null);
-  const envelopeInteraction = parseInteraction("INTERACTION_CREATE", { type: 11, scene: "c2c", user_openid: "u1", data: { resolved: { button_data: "qq:test" } } }, "envelope-1");
-  assert.equal(envelopeInteraction?.id, "envelope-1");
+  const envelopeInteraction = parseInteraction("INTERACTION_CREATE", { id: "i0", type: 11, scene: "c2c", user_openid: "u1", data: { resolved: { button_data: "qq:test" } } }, "envelope-1");
+  assert.equal(envelopeInteraction?.id, "i0");
+  assert.equal(envelopeInteraction?.eventId, "envelope-1");
   const interaction = parseInteraction("INTERACTION_CREATE", { id: "i1", type: 11, scene: "group", group_openid: "g1", group_member_openid: "u1", data: { resolved: { button_data: "qq:test", button_id: "b1" } } }, "e");
   assert.equal(interaction?.authorOpenid, "u1");
+  assert.equal(interaction?.eventId, "e");
   assert.equal(authorizeInteraction(interaction!, config), null);
   const feedback = parseInteraction("INTERACTION_CREATE", { id: "f1", type: 13, scene: "c2c", user_openid: "u1", data: { resolved: { message_id: "bot-1", feedback_opt: "LIKE", checked: 1 } } }, "e");
   assert.equal(feedback?.type, 13); assert.equal(feedback?.feedbackOpt, "LIKE"); assert.equal(feedback?.messageId, "bot-1");
@@ -566,6 +568,11 @@ test("QQ forms wait for button answers and support text answers", async () => {
   assert.equal(choice?.action, "answer");
   assert.deepEqual(forms.answer(sessionKey(c2c), choice!.value), ["是"]);
   assert.deepEqual(await pending, ["是"]);
+  const rawPending = forms.ask(c2c, client, buttons, "是否继续？", ["是", "否"], false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const rawButton = keyboard.content.rows[0].buttons[0];
+  assert.equal(forms.answerRaw(sessionKey(c2c), rawButton.action.data.replace(/^qq:[^:]+/, "qq:unknownnonce")), true);
+  assert.deepEqual(await rawPending, ["是"]);
   const optionPending = forms.ask(c2c, client, buttons, "更新哪些服务？", ["MDC", "MovieP"], false);
   assert.equal(await forms.answerText({ ...c2c, content: "MovieP" }), true);
   assert.deepEqual(await optionPending, ["MovieP"]);

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-12-12
+
+### Fixed
+
+- Separated QQ interaction ACK IDs (`d.id`) from passive reply event IDs (envelope `id`) to prevent invalid `event_id` responses.
+- Form button answers now recover from button-cache misses while the form is still pending, instead of reporting a generic expired button.
+
 ## [1.5.0] - 2026-12-12
 
 ### Changed

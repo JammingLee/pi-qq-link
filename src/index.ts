@@ -773,9 +773,9 @@ export default function qqBridge(pi: ExtensionAPI) {
     client.on("message", handle);
     client.on("interaction", async (interaction) => {
       const msg: QqInbound = {
-        kind: interaction.kind, eventId: interaction.id, messageId: interaction.id,
+        kind: interaction.kind, eventId: interaction.eventId, messageId: interaction.eventId,
         authorOpenid: interaction.authorOpenid, conversationOpenid: interaction.conversationOpenid,
-        content: "", timestamp: interaction.timestamp, messageType: 0, messageSeq: "", interactionId: interaction.id, attachments: [],
+        content: "", timestamp: interaction.timestamp, messageType: 0, messageSeq: "", interactionId: interaction.eventId, attachments: [],
       };
       if (interaction.type === 11 || interaction.type === 12) {
         void client.respondInteraction(interaction.id, 0).catch((error) => logEvent("message.interaction_ack_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
@@ -801,6 +801,7 @@ export default function qqBridge(pi: ExtensionAPI) {
       }
       const choice = buttons.consume(interaction.buttonData, sessionKey(msg));
       if (!choice) {
+        if (forms.answerRaw(sessionKey(msg), interaction.buttonData)) return;
         await replyCommand(client, msg, "按钮已过期或无效，请重新发送 /model、/thinking 或 /resume；也可以直接发送对应文字命令。", 1).catch((error) => logEvent("message.interaction_reply_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
         return;
       }
@@ -811,7 +812,7 @@ export default function qqBridge(pi: ExtensionAPI) {
         return;
       }
       if (choice.action === "continue") {
-        await handle({ ...msg, messageId: interaction.id, content: "请继续", attachments: [] });
+        await handle({ ...msg, messageId: interaction.eventId, content: "请继续", attachments: [] });
         return;
       }
       const reply = await handleSlashCommand(`${choice.action} ${choice.value}`, config, msg, client, conversations, buttons, scheduler);
