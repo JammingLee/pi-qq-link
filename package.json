@@ -1,6 +1,6 @@
 {
   "name": "pi-qq-link",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "type": "module",
   "description": "Pi extension and one-command installer for QQ group and C2C messaging",
   "license": "GPL-3.0-only",
@@ -61,7 +61,7 @@
     "@earendil-works/pi-coding-agent": "*"
   },
   "devDependencies": {
-    "@types/node": "24.3.0",
+    "@types/node": "24.19.5",
     "typescript": "5.9.3"
   }
 }
