@@ -189,6 +189,50 @@ export function saveConfig(config: BridgeConfig) {
   renameSync(temp, CONFIG_PATH);
 }
 
+function writePrivateJson(path: string, value: unknown) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${process.pid}.tmp`;
+  writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  chmodSync(temp, 0o600);
+  renameSync(temp, path);
+}
+
+/** Migrate legacy streaming-enabled installations to the stable non-streaming profile. */
+export function disableStreaming(): { configBackup?: string; runtimeBackup?: string; changed: boolean } {
+  const stamp = Date.now();
+  let changed = false;
+  let configBackup: string | undefined;
+  let runtimeBackup: string | undefined;
+  if (existsSync(CONFIG_PATH)) {
+    const disk = JSON.parse(readFileSync(CONFIG_PATH, "utf8"));
+    const c2c = disk.scenes?.c2c || {};
+    const group = disk.scenes?.group || {};
+    if (disk.streamReplies === true || c2c.streamReplies === true || group.streamReplies === true) {
+      configBackup = `${CONFIG_PATH}.pre-nonstream.${stamp}.bak`;
+      writeFileSync(configBackup, readFileSync(CONFIG_PATH), { mode: 0o600 });
+      disk.streamReplies = false;
+      disk.scenes = { ...disk.scenes, c2c: { ...c2c, streamReplies: false }, group: { ...group, streamReplies: false } };
+      writePrivateJson(CONFIG_PATH, disk);
+      changed = true;
+    }
+  }
+  if (existsSync(RUNTIME_PATH)) {
+    const runtime = JSON.parse(readFileSync(RUNTIME_PATH, "utf8"));
+    const c2c = runtime.config?.scenes?.c2c || {};
+    const group = runtime.config?.scenes?.group || {};
+    if (runtime.config?.streamReplies === true || c2c.streamReplies === true || group.streamReplies === true) {
+      runtimeBackup = `${RUNTIME_PATH}.pre-nonstream.${stamp}.bak`;
+      writeFileSync(runtimeBackup, readFileSync(RUNTIME_PATH), { mode: 0o600 });
+      runtime.config = runtime.config || {};
+      runtime.config.streamReplies = false;
+      runtime.config.scenes = { ...runtime.config.scenes, c2c: { ...c2c, streamReplies: false }, group: { ...group, streamReplies: false } };
+      writePrivateJson(RUNTIME_PATH, runtime);
+      changed = true;
+    }
+  }
+  return { configBackup, runtimeBackup, changed };
+}
+
 export function readState<T>(fallback: T): T {
   try { return existsSync(STATE_PATH) ? JSON.parse(readFileSync(STATE_PATH, "utf8")) : fallback; }
   catch { return fallback; }

@@ -241,6 +241,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 ```bash
 ~/.pi/agent/qq/bin/qqctl status
 ~/.pi/agent/qq/bin/qqctl doctor
+~/.pi/agent/qq/bin/qqctl nonstream
 ~/.pi/agent/qq/bin/qqctl restart
 ```
 
@@ -250,7 +251,7 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 ```
 
-更新会保留现有配置、重新检查依赖、安装最新 Pi 包并重启后台。
+更新会保留现有配置、重新检查依赖、安装最新 Pi 包并重启后台。`1.4.8` 起更新时会自动把旧版显式开启的流式配置迁移为非流式，并保留备份；也可随时运行 `qqctl nonstream` 手动关闭。
 
 固定版本：
 

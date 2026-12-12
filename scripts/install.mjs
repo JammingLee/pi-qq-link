@@ -340,6 +340,9 @@ async function updateCommand() {
   await ensureTessdata();
   const installedPackage = installPiPackage(version);
   writeQQctlWrapper(installedPackage);
+  const { disableStreaming } = await import("../dist/config.js");
+  const migration = disableStreaming();
+  if (migration.changed) log("Migrated legacy streaming settings to non-streaming (backups kept)");
   if (existsSync(configPath)) {
     log("Keeping existing configuration");
     if (process.env.PI_QQ_SKIP_START === "1") log("Skipping daemon restart (PI_QQ_SKIP_START=1)");

@@ -7,12 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.4.8] - 2026-12-12
 
+### Added
+
+- npm Trusted Publishing via GitHub Actions OIDC; releases no longer require `NPM_TOKEN`.
+- `qqctl nonstream` and automatic update migration from legacy streaming-enabled configs, with backups.
+- Recovery notices after WebSocket reconnection or process restart when tasks were interrupted.
+- Manual live QQ regression script covering text, files, fallback, reminders, progress cancellation and optional reconnect.
+
 ### Fixed
 
 - Reused QQ sessions now use the active inbound message for file, media, card, form and mention tools instead of stale `msg_id` / `event_id` values.
 - Invalid or expired passive reply context now falls back once to an active message for text, rich media and card sends.
 - Media send failures are recorded in structured logs for diagnosis.
 - Scheduled prompt deliveries older than five minutes are no longer resumed after restart, preventing stale weather or report pushes.
+- `/stream status` now reports the current state instead of showing usage.
 
 ## [1.4.7] - 2026-12-11
 

@@ -88,7 +88,7 @@ journalctl --user -u pi-qq-link -n 100
 
 ## WebSocket 稳定性
 
-`1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。`1.4.7` 增加 20 秒 READY 超时和连接关闭原因日志，避免 WebSocket 已打开但始终收不到 READY 时永久等待。查看 `connection.identify`、`connection.ready`、`connection.invalid_session`、`connection.heartbeat_timeout`、`connection.closed` 日志。
+`1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。`1.4.7` 增加 20 秒 READY 超时和连接关闭原因日志，避免 WebSocket 已打开但始终收不到 READY 时永久等待。`1.4.8` 起断线时仍有任务运行，或重启后发现未完成任务，连接恢复后会主动发送状态通知。查看 `connection.identify`、`connection.ready`、`connection.invalid_session`、`connection.heartbeat_timeout`、`connection.closed`、`task.recovery_notice` 日志。
 
 ## 私聊文件发送失败
 

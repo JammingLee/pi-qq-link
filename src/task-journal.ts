@@ -16,6 +16,8 @@ export type TaskJournalEntry = {
   lastProgressAt: number;
   tool?: string;
   error?: string;
+  message?: QqInbound;
+  notifiedAt?: number;
 };
 
 export class TaskJournal {
@@ -29,7 +31,7 @@ export class TaskJournal {
 
   start(msg: QqInbound, now = Date.now()): TaskJournalEntry {
     const session = sessionKey(msg);
-    const entry: TaskJournalEntry = { id: msg.messageId, messageId: msg.messageId, session, phase: "running", startedAt: now, updatedAt: now, lastProgressAt: now };
+    const entry: TaskJournalEntry = { id: msg.messageId, messageId: msg.messageId, session, phase: "running", startedAt: now, updatedAt: now, lastProgressAt: now, message: msg };
     this.entries.set(entry.id, entry);
     this.save();
     return entry;
@@ -56,6 +58,18 @@ export class TaskJournal {
   }
 
   get(messageId: string): TaskJournalEntry | undefined { return this.entries.get(messageId); }
+
+  interrupted(): TaskJournalEntry[] {
+    return [...this.entries.values()].filter((entry) => entry.phase === "interrupted" && entry.message && !entry.notifiedAt);
+  }
+
+  markNotified(messageId: string, now = Date.now()): void {
+    const entry = this.entries.get(messageId);
+    if (!entry) return;
+    entry.notifiedAt = now;
+    entry.updatedAt = now;
+    this.save();
+  }
 
   private load() {
     if (!existsSync(this.statePath)) return;

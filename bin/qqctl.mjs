@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { daemonStatus, restartDaemon, setAutostart, startDaemon, stopDaemon } from "../dist/control.js";
+import { daemonStatus, disableDaemonStreaming, restartDaemon, setAutostart, startDaemon, stopDaemon } from "../dist/control.js";
 import { CONFIG_DIR } from "../dist/config.js";
 import { buildDoctorReport } from "../dist/doctor.js";
 
@@ -21,7 +21,8 @@ try {
     case "install": { const service = await setAutostart(true); console.log(`${service?.backend || "service"} installed`); break; }
     case "uninstall": { await setAutostart(false); await stopDaemon(); console.log("service uninstalled"); break; }
     case "doctor": { const report = buildDoctorReport(); console.log(JSON.stringify(report, null, 2)); if (report.status === "error") process.exitCode = 1; break; }
+    case "nonstream": console.log(await disableDaemonStreaming()); break; }
     case "logs": console.log(`${CONFIG_DIR}/logs`); break;
-    default: console.log("Usage: qqctl start|stop|restart|status|install|uninstall|setup|version|logs|doctor");
+    default: console.log("Usage: qqctl start|stop|restart|status|install|uninstall|setup|version|logs|doctor|nonstream");
   }
 } catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exit(1); }

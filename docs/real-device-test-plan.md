@@ -28,6 +28,16 @@
 12. 降级：Markdown 400 转纯文本、流式关闭、撤回跳过。
 13. 数据：会话恢复、定时任务、表单文字兜底、互动去重。
 
+## 自动回归脚本
+
+```bash
+npm run test:live
+npm run test:live -- --live --yes
+npm run test:live -- --live --yes --group GROUP_OPENID
+```
+
+`--live --yes` 会发送真实 QQ 消息和文件，并创建一次定时测试提醒；默认只做 dry-run。`--reconnect` 会额外测试 WebSocket 重连，运行前需停止常规 QQ 后台，避免重复连接。
+
 ## 判定标准
 
 - 消息不丢失、不重复、不乱序。

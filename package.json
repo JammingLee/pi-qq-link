@@ -40,6 +40,7 @@
   "scripts": {
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "test:e2e": "node scripts/e2e-smoke.mjs",
+    "test:live": "node scripts/live-regression.mjs",
     "check": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",

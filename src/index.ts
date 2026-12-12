@@ -194,7 +194,7 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
       case "stream": {
         if (msg.kind !== "c2c") return "/stream 仅限与机器人私聊使用。";
         const mode = arg.toLowerCase();
-        if (!mode) return `官方流式回复：${config.streamReplies ? "开启" : "关闭"}（实验性，可能失败）。`;
+        if (!mode || mode === "status") return `官方流式回复：${config.streamReplies ? "开启" : "关闭"}（实验性，可能失败）。`;
         if (!["on", "off", "true", "false"].includes(mode)) return "用法：/stream on | /stream off | /stream status";
         return updateRuntimeConfig(`streamReplies ${mode === "on" || mode === "true"}`, config, msg);
       }
@@ -471,6 +471,7 @@ export default function qqBridge(pi: ExtensionAPI) {
       await client.reply(msg, text, seq, undefined, true);
       conversations.dedupe.advance(msg);
     };
+    const recoveryNotices = new Map<string, QqInbound>();
     client.on("status", (state, detail) => {
       const labels = { connecting: "连接中", ready: "已连接", disconnected: "已断开", error: "错误" };
       setStatus(`QQ: ${labels[state]}`);
@@ -479,8 +480,26 @@ export default function qqBridge(pi: ExtensionAPI) {
       qqRuntime.activeSessions = conversations.activeSessions;
       qqRuntime.queuedMessages = conversations.queuedMessages;
       logEvent("connection.status", { state, detail });
+      if ((state === "error" || state === "disconnected") && conversations.activeTaskCount > 0) {
+        for (const msg of conversations.activeMessageContexts()) recoveryNotices.set(sessionKey(msg), msg);
+        logEvent("task.recovery_pending", { count: recoveryNotices.size });
+      }
       if (state === "error" && detail) ctx.ui.notify(`QQ 连接重试中：${detail}`, "warning");
-      if (state === "ready") ctx.ui.notify("QQ 机器人已连接", "info");
+      if (state === "ready") {
+        for (const entry of taskJournal.interrupted()) if (entry.message) recoveryNotices.set(entry.session, entry.message);
+        const notices = [...recoveryNotices.values()];
+        recoveryNotices.clear();
+        if (notices.length) void (async () => {
+          for (const msg of notices) {
+            try {
+              await client.reply({ ...msg, messageId: "", interactionId: undefined, activeOnly: true }, "QQ 连接已恢复。断线期间任务可能已中断，请发送 /status 查看，或 /new 重新开始。", 1, undefined, false);
+              for (const entry of taskJournal.interrupted()) if (entry.messageId === msg.messageId) taskJournal.markNotified(entry.id);
+              logEvent("task.recovery_notice", { kind: msg.kind, session: sessionKey(msg) });
+            } catch (error) { logEvent("task.recovery_notice_failed", { kind: msg.kind, error: error instanceof Error ? error.message : String(error) }); }
+          }
+        })();
+        ctx.ui.notify("QQ 机器人已连接", "info");
+      }
     });
     client.on("unknownUser", (openid, kind) => ctx.ui.notify(`QQ 未授权访问：${kind} ${openid}（可用 /qq allow 授权）`, "warning"));
     const deliver = async (msg: QqInbound, chunks: string[], keyboard?: ReturnType<CommandButtons["keyboard"]>, markdown = config.replyFormat === "markdown") => {

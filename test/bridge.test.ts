@@ -10,7 +10,7 @@ process.env.PI_QQ_CONFIG_DIR = join(testRoot, "config");
 process.on("exit", () => rmSync(testRoot, { recursive: true, force: true }));
 const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey, filterRemoteTools, liveMessage } = await import("../src/security.ts");
 const { chunkReply, chunkMarkdownReply, markdownForQq, plainTextForQq, DedupeStore, ConversationManager, summarizeSessionMessage } = await import("../src/conversation.ts");
-const { loadConfig, saveConfig, configForScene, CONFIG_PATH, STATE_PATH } = await import("../src/config.ts");
+const { loadConfig, saveConfig, configForScene, disableStreaming, CONFIG_PATH, RUNTIME_PATH, STATE_PATH } = await import("../src/config.ts");
 const { QqClient } = await import("../src/qq-client.ts");
 const { GatewayLease, readGateway, writeGateway } = await import("../src/gateway.ts");
 const { logEvent, readRecentEvents } = await import("../src/logger.ts");
@@ -256,6 +256,9 @@ test("task journal marks running work interrupted after restart", () => {
   assert.equal(restarted.get(msg.messageId)?.phase, "interrupted");
   assert.equal(restarted.get(msg.messageId)?.tool, "bash");
   assert.match(restarted.get(msg.messageId)?.error || "", /restarted/);
+  assert.equal(restarted.interrupted().length, 1);
+  restarted.markNotified(msg.messageId);
+  assert.equal(new TaskJournal(path).interrupted().length, 0);
 });
 
 test("process tree termination stops a detached child", async (t) => {
@@ -281,6 +284,21 @@ test("scene settings separate private and group reply behavior", () => {
 test("config persists with private permissions", () => {
   saveConfig(config); assert.equal(loadConfig()?.appId, "test");
   if (process.platform !== "win32") assert.equal(statSync(CONFIG_PATH).mode & 0o777, 0o600);
+});
+
+test("nonstream migration updates legacy config and runtime with backups", () => {
+  writeFileSync(CONFIG_PATH, JSON.stringify({ ...config, streamReplies: true, scenes: { c2c: { streamReplies: true }, group: { streamReplies: true } } }));
+  writeFileSync(RUNTIME_PATH, JSON.stringify({ version: 1, config: { streamReplies: true, scenes: { c2c: { streamReplies: true } } }, workspaces: {} }));
+  const result = disableStreaming();
+  assert.equal(result.changed, true);
+  assert.equal(loadConfig()?.streamReplies, false);
+  assert.equal(loadConfig()?.scenes.c2c.streamReplies, false);
+  assert.equal(loadConfig()?.scenes.group.streamReplies, false);
+  assert.equal(JSON.parse(readFileSync(RUNTIME_PATH, "utf8")).config.streamReplies, false);
+  assert.equal(JSON.parse(readFileSync(result.configBackup!, "utf8")).streamReplies, true);
+  assert.equal(JSON.parse(readFileSync(result.runtimeBackup!, "utf8")).config.streamReplies, true);
+  saveConfig(config);
+  writeFileSync(RUNTIME_PATH, JSON.stringify({ version: 1, config: {}, workspaces: {} }));
 });
 
 test("stable reply profile is the default", () => {
@@ -409,6 +427,7 @@ test("stream command toggles experimental streaming only in private chat", async
   const manager = {} as InstanceType<typeof ConversationManager>;
   const client = { reply: async () => {} } as unknown as InstanceType<typeof QqClient>;
   assert.match((await handleSlashCommand("stream", config, c2c, client, manager)) || "", /官方流式回复/);
+  assert.match((await handleSlashCommand("stream status", config, c2c, client, manager)) || "", /官方流式回复/);
   assert.match((await handleSlashCommand("stream on", config, c2c, client, manager)) || "", /已更新 streamReplies/);
   assert.equal(loadConfig()?.streamReplies, true);
   assert.match((await handleSlashCommand("stream", config, group, client, manager)) || "", /仅限/);

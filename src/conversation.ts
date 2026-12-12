@@ -249,6 +249,8 @@ export class ConversationManager {
   private lastUsage = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number }>();
   private disposed = false;
   get activeSessions() { return this.sessions.size; }
+  get activeTaskCount() { return this.activeRuns.size; }
+  activeMessageContexts(): QqInbound[] { return [...this.activeMessages.values()]; }
   get queuedMessages() { return [...this.pendingByKey.values()].reduce((sum, value) => sum + value, 0); }
 
   readonly config: BridgeConfig;

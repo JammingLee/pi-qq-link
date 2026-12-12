@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { CONFIG_DIR, loadConfig } from "./config.ts";
+import { CONFIG_DIR, disableStreaming, loadConfig } from "./config.ts";
 import { runtimePath } from "./dependencies.ts";
 import { alive, freshGateway, readGateway, type Gateway } from "./gateway.ts";
 import { bridgeProcessEnv } from "./process-env.ts";
@@ -71,6 +71,8 @@ export async function stopDaemon() {
   }
   throw new Error("QQ daemon 停止超时");
 }
+
+export function disableDaemonStreaming() { return disableStreaming(); }
 
 export async function restartDaemon() {
   const service = serviceInfo();
