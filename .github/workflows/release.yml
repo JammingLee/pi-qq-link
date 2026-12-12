@@ -49,13 +49,15 @@ jobs:
           TAG="${GITHUB_REF_NAME#v}"
           VERSION="$(node -p "require('./package.json').version")"
           test "$TAG" = "$VERSION"
+      - name: Generate release notes
+        run: node scripts/release-notes.mjs > release-notes.md
       - name: Publish npm package
         if: vars.PUBLISH_NPM == 'true'
         run: npm publish --provenance --access public
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          notes_file: release-notes.md
           files: |
             LICENSE
             CHANGELOG.md

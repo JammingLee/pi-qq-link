@@ -41,7 +41,7 @@
     "test": "node --experimental-strip-types --test test/*.test.ts",
     "test:e2e": "node scripts/e2e-smoke.mjs",
     "test:live": "node scripts/live-regression.mjs",
-    "check": "tsc --noEmit && node --check bin/qqctl.mjs && node --check scripts/install.mjs && node --check scripts/live-regression.mjs",
+    "check": "tsc --noEmit && node --check bin/qqctl.mjs && node --check scripts/install.mjs && node --check scripts/live-regression.mjs && node --check scripts/release-notes.mjs",
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",
     "setup": "node scripts/install.mjs setup",
