@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.8] - 2026-12-12
+
+### Fixed
+
+- Reused QQ sessions now use the active inbound message for file, media, card, form and mention tools instead of stale `msg_id` / `event_id` values.
+- Invalid or expired passive reply context now falls back once to an active message for text, rich media and card sends.
+- Media send failures are recorded in structured logs for diagnosis.
+
 ## [1.4.7] - 2026-12-11
 
 ### Changed

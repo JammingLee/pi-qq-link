@@ -16,16 +16,18 @@ PI_QQ_COMMAND=update npx --yes --package=pi-qq-link@latest pi-qq-link
 
 `1.4.7` 起默认使用非流式稳定方案：Markdown 排版、输入中状态、长任务进度和完整分段回复；只有发送 `/stream on` 或显式配置 `streamReplies=true` 才开启官方流式。新增 `watchdogSec`（默认 120 秒），旧配置无需迁移；需要更快中止停滞任务时，可在 `config.json` 或私聊 `/config watchdogSec 60` 中调整。重启后 `task-journal.json` 中未完成任务会标记为中断，不会自动重放工具副作用。
 
+`1.4.8` 修复会话复用导致文件/媒体工具使用旧消息 ID 的问题；被动回复 ID 失效或过期时，文本、富媒体和图文卡片会自动兜底为主动消息。
+
 ## 固定版本
 
 ```bash
-pi install npm:pi-qq-link@1.4.7
+pi install npm:pi-qq-link@1.4.8
 ```
 
 Git Tag：
 
 ```bash
-pi install git:github.com/JammingLee/pi-qq-link@v1.4.7
+pi install git:github.com/JammingLee/pi-qq-link@v1.4.8
 ```
 
 Pi 对 Git Tag 和精确 npm 版本使用固定引用。升级时需要显式安装新版本。

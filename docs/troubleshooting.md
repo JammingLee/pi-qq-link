@@ -90,6 +90,10 @@ journalctl --user -u pi-qq-link -n 100
 
 `1.2.8` 增加心跳 ACK 超时检测，连续两个心跳周期无 ACK 会主动断开并重连。`1.4.7` 增加 20 秒 READY 超时和连接关闭原因日志，避免 WebSocket 已打开但始终收不到 READY 时永久等待。查看 `connection.identify`、`connection.ready`、`connection.invalid_session`、`connection.heartbeat_timeout`、`connection.closed` 日志。
 
+## 私聊文件发送失败
+
+`1.4.8` 修复会话复用导致文件工具使用旧 `msg_id` / `event_id` 的问题。若仍遇到 `40034024`、`40034025` 或 `40034005`，文本、富媒体和图文卡片会自动去掉被动回复上下文，改用主动消息重试一次。查看 `message.active_fallback` 和 `media.send_failed` 日志；主动消息仍受机器人权限、频控和用户设置限制。
+
 ## 定时任务发送失败
 
 定时任务使用合成 ID 去重，但该 ID 不是 QQ `msg_id`。`1.4.6` 起定时任务统一走主动消息，不携带合成 `msg_id`，并禁用流式和输入状态接口，避免 `40034024` 以及降级重试重复失败。

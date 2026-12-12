@@ -29,6 +29,10 @@ function replySource(msg: QqInbound, seq: number) {
   return msg.interactionId ? { event_id: msg.interactionId } : msg.messageId ? { msg_id: msg.messageId, msg_seq: seq } : {};
 }
 
+function replyContextError(code: unknown): boolean {
+  return [304103, 40034005, 40034024, 40034025, 40034026].includes(Number(code));
+}
+
 export class QqClient extends EventEmitter<ClientEvents> {
   private sentMessages = new Map<string, string>();
   private uploadJobs = new Map<string, { uploadId: string; blockSize: number; parts: any[]; completed: Set<number> }>();
@@ -267,17 +271,25 @@ export class QqClient extends EventEmitter<ClientEvents> {
     const base = msg.kind === "group" ? `/v2/groups/${encodeURIComponent(msg.conversationOpenid)}/messages` : `/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`;
     const source = replySource(msg, seq);
     const reference = !msg.activeOnly && this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
-    // Never automatically retry: a timeout may mean QQ already accepted the message.
-    const response = await this.request(`${this.apiBase}${base}`, {
+    const payload = (src: object, ref: object) => JSON.stringify(keyboard
+      ? { msg_type: 2, markdown: { content: markdown ? text : text.replace(/[\\`*_[\]<>]/g, "\\$&"), force_verify_image_resource: this.config.verifyMarkdownImages }, ...src, ...ref, keyboard }
+      : markdown
+        ? { msg_type: 2, markdown: { content: text, force_verify_image_resource: this.config.verifyMarkdownImages }, ...src, ...ref }
+        : { msg_type: 0, content: text, ...src, ...ref });
+    // Never automatically retry transport failures: a timeout may mean QQ already accepted the message.
+    let response = await this.request(`${this.apiBase}${base}`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
-      body: JSON.stringify(keyboard
-        ? { msg_type: 2, markdown: { content: markdown ? text : text.replace(/[\\`*_[\]<>]/g, "\\$&"), force_verify_image_resource: this.config.verifyMarkdownImages }, ...source, ...reference, keyboard }
-        : markdown
-          ? { msg_type: 2, markdown: { content: text, force_verify_image_resource: this.config.verifyMarkdownImages }, ...source, ...reference }
-          : { msg_type: 0, content: text, ...source, ...reference }),
-      signal: AbortSignal.timeout(20_000),
+      body: payload(source, reference), signal: AbortSignal.timeout(20_000),
     });
-    const data: any = await response.json().catch(() => ({}));
+    let data: any = await response.json().catch(() => ({}));
+    if ((!response.ok || Number(data.err_code ?? 0) !== 0) && Object.keys(source).length && replyContextError(data.err_code)) {
+      logEvent("message.active_fallback", { messageId: msg.messageId, kind: msg.kind, code: Number(data.err_code), reason: "invalid_reply_context" });
+      response = await this.request(`${this.apiBase}${base}`, {
+        method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json; charset=utf-8" },
+        body: payload({}, {}), signal: AbortSignal.timeout(20_000),
+      });
+      data = await response.json().catch(() => ({}));
+    }
     if (!response.ok || (data.err_code !== undefined && Number(data.err_code) !== 0)) {
       throw new Error(`QQ reply failed (HTTP ${response.status}, code ${data.err_code ?? "none"})`);
     }
@@ -376,13 +388,26 @@ export class QqClient extends EventEmitter<ClientEvents> {
       if (!upload.ok || !uploaded.file_info || (uploaded.code !== undefined && Number(uploaded.code) !== 0)) throw new Error(`QQ 媒体上传失败（HTTP ${upload.status}，code ${uploaded.code ?? "none"}）`);
       fileInfo = String(uploaded.file_info);
     }
-    const response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
+    const source = replySource(msg, seq);
+    let response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ msg_type: 7, media: { file_info: fileInfo }, ...replySource(msg, seq) }),
+      body: JSON.stringify({ msg_type: 7, media: { file_info: fileInfo }, ...source }),
       signal: AbortSignal.timeout(20_000),
     });
-    const result: any = await response.json().catch(() => ({}));
-    if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) throw new Error(`QQ 媒体消息发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"})`);
+    let result: any = await response.json().catch(() => ({}));
+    if ((!response.ok || Number(result.err_code ?? 0) !== 0) && Object.keys(source).length && replyContextError(result.err_code)) {
+      logEvent("message.active_fallback", { messageId: msg.messageId, kind: msg.kind, code: Number(result.err_code), reason: "invalid_reply_context", media: true });
+      response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
+        method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ msg_type: 7, media: { file_info: fileInfo } }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      result = await response.json().catch(() => ({}));
+    }
+    if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) {
+      logEvent("media.send_failed", { messageId: msg.messageId, kind: msg.kind, fileType, error: `HTTP ${response.status}, code ${result.err_code ?? "none"}` });
+      throw new Error(`QQ 媒体消息发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"})`);
+    }
     if (result.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(result.id));
   }
 
@@ -449,13 +474,21 @@ export class QqClient extends EventEmitter<ClientEvents> {
     const scope = msg.kind === "group" ? `groups/${encodeURIComponent(msg.conversationOpenid)}` : `users/${encodeURIComponent(msg.conversationOpenid)}`;
     const source = replySource(msg, seq);
     const reference = !msg.activeOnly && this.config.quoteReplies && msg.referenceId ? { message_reference: { message_id: msg.referenceId } } : {};
-    const response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
+    const payload = (src: object, ref: object) => JSON.stringify({ msg_type: 8, card: { type: "tuwen", content: { title, description, url: card.url, pic_url: card.picUrl } }, ...src, ...ref });
+    let response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
       method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ msg_type: 8, card: { type: "tuwen", content: { title, description, url: card.url, pic_url: card.picUrl } }, ...source, ...reference }),
-      signal: AbortSignal.timeout(20_000),
+      body: payload(source, reference), signal: AbortSignal.timeout(20_000),
     });
-    const result: any = await response.json().catch(() => ({}));
-    if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) throw new Error(`QQ 图文卡片发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"}）`);
+    let result: any = await response.json().catch(() => ({}));
+    if ((!response.ok || Number(result.err_code ?? 0) !== 0) && Object.keys(source).length && replyContextError(result.err_code)) {
+      logEvent("message.active_fallback", { messageId: msg.messageId, kind: msg.kind, code: Number(result.err_code), reason: "invalid_reply_context", card: true });
+      response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
+        method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: payload({}, {}), signal: AbortSignal.timeout(20_000),
+      });
+      result = await response.json().catch(() => ({}));
+    }
+    if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) throw new Error(`QQ 图文卡片发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"})`);
     if (result.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(result.id));
     logEvent("message.card_sent", { messageId: msg.messageId, kind: msg.kind, title });
   }

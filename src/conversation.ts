@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { readState, writeState, readRuntimeState, writeRuntimeState, STATE_PATH, type BridgeConfig } from "./config.ts";
-import { sanitizePrompt, sessionKey, filterRemoteTools, type QqInbound } from "./security.ts";
+import { sanitizePrompt, sessionKey, filterRemoteTools, liveMessage, type QqInbound } from "./security.ts";
 import { prepareAttachments, type PromptImage } from "./attachments.ts";
 import { createSkillToolExtension } from "./skill-exec.ts";
 import { createQqFileToolExtension } from "./file-tool.ts";
@@ -231,6 +231,7 @@ export class ConversationManager {
   private pendingByKey = new Map<string, number>();
   private idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private activeRuns = new Map<string, AgentSession>();
+  private activeMessages = new Map<string, QqInbound>();
   private stopping = new Set<string>();
   private activeWorkspaces = new Map<string, string>();
   private resumeChoices = new Map<string, { at: number; paths: string[] }>();
@@ -258,6 +259,7 @@ export class ConversationManager {
   private async create(msg: QqInbound, workspace: string): Promise<AgentSession> {
     mkdirSync(workspace, { recursive: true, mode: 0o700 });
     const key = sessionKey(msg);
+    const toolMsg = liveMessage(() => this.activeMessages.get(key) || msg, msg);
     const state = store();
     let previousFile = state.sessions?.[key];
     if (previousFile && previousFile.split("/").slice(-2, -1)[0]?.startsWith("--var-folders-") && existsSync(previousFile)) {
@@ -292,21 +294,21 @@ export class ConversationManager {
         extensionFactories: [
           (pi) => {
             pi.on("tool_call", async (event) => {
-              this.taskJournal?.progress(msg, { tool: event.toolName });
+              this.taskJournal?.progress(toolMsg, { tool: event.toolName });
               logEvent("tool.call", { toolName: event.toolName, session: key });
               if (event.toolName === "skill_exec" || permittedTools().includes(event.toolName)) {
-                logEvent("security.tool_allowed", { toolName: event.toolName, session: key, kind: msg.kind });
+                logEvent("security.tool_allowed", { toolName: event.toolName, session: key, kind: toolMsg.kind });
                 if (event.toolName === "bash" && this.config.dangerousConfirm) {
                   const command = String((event as any).input?.command || "");
                   if (/\brm\s+(-[^\s]*r[^\s]*f|-[^\s]*f[^\s]*r)\b|\bdd\b|\bmkfs\b|\bshutdown\b|\breboot\b|\bchmod\s+(-R\s+)?777\b|\bcurl\b[^|]*\|\s*(ba)?sh\b|\bwget\b[^|]*\|\s*(ba)?sh\b/.test(command)) {
-                    const answer = await this.formAsk?.(msg, `危险命令确认：\n${command.slice(0, 500)}`, ["允许", "拒绝"], false);
+                    const answer = await this.formAsk?.(toolMsg, `危险命令确认：\n${command.slice(0, 500)}`, ["允许", "拒绝"], false);
                     logEvent("security.dangerous_command_confirm", { session: key, commandLength: command.length, allowed: Boolean(answer?.includes("允许")) });
                     if (!answer?.includes("允许")) return { block: true, reason: "Dangerous command rejected by QQ user" };
                   }
                 }
                 return;
               }
-              logEvent("security.tool_blocked", { toolName: event.toolName, session: key, kind: msg.kind, authorOpenid: msg.authorOpenid });
+              logEvent("security.tool_blocked", { toolName: event.toolName, session: key, kind: toolMsg.kind, authorOpenid: toolMsg.authorOpenid });
               return { block: true, reason: "Blocked by QQ remote-access policy" };
             });
             pi.on("before_agent_start", (event) => {
@@ -319,24 +321,24 @@ export class ConversationManager {
           createQqFileToolExtension(workspace, async (target, path) => {
             if (!this.fileSender) throw new Error("QQ 文件发送未配置");
             await this.fileSender(target, path);
-          }, msg),
+          }, toolMsg),
           createQqMediaToolExtension(workspace, async (target, path, type) => {
             if (!this.mediaSender) throw new Error("QQ 媒体发送未配置");
             await this.mediaSender(target, path, type);
-          }, msg, this.materialUploader ? async (path) => (await this.materialUploader!(path)).url : undefined),
-          createReminderToolExtension(this.reminderScheduler!, msg),
+          }, toolMsg, this.materialUploader ? async (path) => (await this.materialUploader!(path)).url : undefined),
+          createReminderToolExtension(this.reminderScheduler!, toolMsg),
           createQQFormToolExtension((question, options, multiple, validation, timeoutSec) => {
             if (!this.formAsk) throw new Error("QQ 表单未初始化");
-            return this.formAsk(msg, question, options, multiple, validation, timeoutSec);
-          }, msg),
+            return this.formAsk(toolMsg, question, options, multiple, validation, timeoutSec);
+          }, toolMsg),
           createQQCardToolExtension(workspace, async (target, card) => {
             if (!this.cardSender) throw new Error("QQ 图文卡片发送未配置");
             await this.cardSender(target, card);
-          }, this.materialUploader, msg),
+          }, this.materialUploader, toolMsg),
           createQQMentionToolExtension(async (target, text) => {
             if (!this.mentionSender) throw new Error("QQ 原生提醒未配置");
             await this.mentionSender(target, text);
-          }, this.config.allowMentionAll, msg),
+          }, this.config.allowMentionAll, toolMsg),
         ],
       });
       await loader.reload();
@@ -636,6 +638,7 @@ export class ConversationManager {
 
   async execute(text: string, session: AgentSession, msg?: QqInbound, images: PromptImage[] = [], onDelta?: (delta: string) => void) {
     const key = msg ? sessionKey(msg) : undefined;
+    if (key && msg) this.activeMessages.set(key, msg);
     if (key) this.activeRuns.set(key, session);
     let lastProgressAt = Date.now();
     let watchdogTriggered = false;
@@ -684,6 +687,7 @@ export class ConversationManager {
       if (timer) clearTimeout(timer);
       if (watchdog) clearInterval(watchdog);
       if (key) this.activeRuns.delete(key);
+      if (key) this.activeMessages.delete(key);
       if (session.isStreaming || watchdogTriggered || forceCleanup) await session.abort().catch(() => {});
       if (watchdogTriggered) logEvent("task.watchdog_triggered", { session: key, watchdogSec: this.config.watchdogSec });
     }
@@ -694,6 +698,7 @@ export class ConversationManager {
     for (const pending of this.sessions.values()) void pending.then((s) => s.dispose()).catch(() => {});
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();
+    this.activeMessages.clear();
     this.pendingByKey.clear();
   }
 }

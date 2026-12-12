@@ -8,7 +8,7 @@ import type { BridgeConfig } from "../src/config.ts";
 const testRoot = mkdtempSync(join(tmpdir(), "pi-qq-all-"));
 process.env.PI_QQ_CONFIG_DIR = join(testRoot, "config");
 process.on("exit", () => rmSync(testRoot, { recursive: true, force: true }));
-const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey, filterRemoteTools } = await import("../src/security.ts");
+const { authorize, authorizeInteraction, parseInbound, parseInteraction, sessionKey, filterRemoteTools, liveMessage } = await import("../src/security.ts");
 const { chunkReply, chunkMarkdownReply, markdownForQq, plainTextForQq, DedupeStore, ConversationManager, summarizeSessionMessage } = await import("../src/conversation.ts");
 const { loadConfig, saveConfig, configForScene, CONFIG_PATH } = await import("../src/config.ts");
 const { QqClient } = await import("../src/qq-client.ts");
@@ -139,6 +139,15 @@ test("shared skills execute through a scoped non-shell tool", async () => {
     const result = await definition.execute("id", { skill: "demo-skill", program: "python3", args: ["run.py"], timeoutSec: 10 }, undefined);
     assert.match(result.content[0].text, /skill-ok/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("tool message view follows the active inbound after session reuse", () => {
+  let current = { ...c2c, messageId: "first-message" };
+  const view = liveMessage(() => current, current);
+  assert.equal(view.messageId, "first-message");
+  current = { ...c2c, messageId: "second-message", eventId: "second-event" };
+  assert.equal(view.messageId, "second-message");
+  assert.equal(view.eventId, "second-event");
 });
 
 test("session summaries extract the real user message from the safety wrapper", () => {
@@ -802,6 +811,43 @@ test("client sends active messages without a passive msg_id", async () => {
   assert.equal(sent.message_reference, undefined);
 });
 
+test("client falls back to an active message when passive reply context is invalid", async () => {
+  const sent: any[] = [];
+  const fetcher = (async (url: any, init: any) => {
+    if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    sent.push(JSON.parse(init.body));
+    if (sent.length === 1) return new Response(JSON.stringify({ err_code: 40034025, message: "invalid event_id" }), { status: 400 });
+    return new Response(JSON.stringify({ id: "ok" }));
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  await client.reply(c2c, "文件已发送", 1);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].msg_id, "m2");
+  assert.equal(sent[1].msg_id, undefined);
+  assert.equal(sent[1].msg_seq, undefined);
+  assert.equal(sent[1].event_id, undefined);
+});
+
+test("client falls back to active media send when passive context is invalid", async () => {
+  const file = join(testRoot, "fallback.txt"); writeFileSync(file, "hello");
+  const sent: any[] = [];
+  const fetcher = (async (url: any, init: any) => {
+    const target = String(url);
+    if (target.includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
+    if (target.endsWith("/files")) return new Response(JSON.stringify({ file_info: "file-info" }));
+    sent.push(JSON.parse(init.body));
+    if (sent.length === 1) return new Response(JSON.stringify({ err_code: 40034024, message: "invalid msg_id" }), { status: 400 });
+    return new Response(JSON.stringify({ id: "sent" }));
+  }) as typeof fetch;
+  const client = new QqClient(config, fetcher);
+  await client.sendFile(c2c, file, 1);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].msg_id, "m2");
+  assert.equal(sent[1].msg_id, undefined);
+  assert.equal(sent[1].msg_seq, undefined);
+  assert.equal(sent[1].media.file_info, "file-info");
+});
+
 test("client streams C2C markdown updates and final state", async () => {
   const sent: any[] = [];
   const fetcher = (async (url: any, init: any) => {
@@ -891,8 +937,8 @@ test("business errors from reply are surfaced without automatic retry", async ()
   let calls = 0;
   const fetcher = (async (url: any) => {
     if (String(url).includes("getAppAccessToken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 7200 }));
-    calls++; return new Response(JSON.stringify({ err_code: 40034005 }), { status: 200 });
+    calls++; return new Response(JSON.stringify({ err_code: 40034006 }), { status: 200 });
   }) as typeof fetch;
   const client = new QqClient(config, fetcher);
-  await assert.rejects(client.reply(c2c, "hello", 1), /40034005/); assert.equal(calls, 1);
+  await assert.rejects(client.reply(c2c, "hello", 1), /40034006/); assert.equal(calls, 1);
 });
