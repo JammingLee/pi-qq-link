@@ -58,7 +58,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ github.ref_name }}
-          notes_file: release-notes.md
+          body_path: release-notes.md
           files: |
             LICENSE
             CHANGELOG.md
