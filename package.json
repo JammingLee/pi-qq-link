@@ -1,0 +1,70 @@
+{
+  "name": "pi-qq-link",
+  "version": "1.5.5",
+  "type": "module",
+  "description": "Pi extension and one-command installer for QQ group and C2C messaging",
+  "license": "GPL-3.0-only",
+  "author": "Pi QQ Bridge contributors",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "qq",
+    "chatbot",
+    "websocket"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JammingLee/pi-qq-link.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JammingLee/pi-qq-link/issues"
+  },
+  "homepage": "https://github.com/JammingLee/pi-qq-link#readme",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "pi-qq-link": "bin/pi-qq-link"
+  },
+  "files": [
+    "src",
+    "dist",
+    "daemon",
+    "bin",
+    "scripts",
+    "config.example.json",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test:e2e": "node scripts/e2e-smoke.mjs",
+    "test:live": "node scripts/live-regression.mjs",
+    "check": "tsc --noEmit && node --check bin/qqctl.mjs && node --check scripts/install.mjs && node --check scripts/live-regression.mjs && node --check scripts/release-notes.mjs",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "setup": "node scripts/install.mjs setup",
+    "check:sensitive": "node scripts/check-sensitive.mjs",
+    "check:service": "node --experimental-strip-types scripts/check-service.mjs",
+    "test:regression": "node scripts/regression-checklist.mjs",
+    "check:release-docs": "node scripts/check-release-docs.mjs",
+    "check:package": "node scripts/check-package.mjs"
+  },
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "changelogPath": "./CHANGELOG.md"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "pi-bridge-core": "file:../pi-bridge-core"
+  }
+}
