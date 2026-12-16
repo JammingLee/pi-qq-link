@@ -65,6 +65,10 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "pi-bridge-core": "file:../pi-bridge-core"
+    "pi-bridge-core": "^0.1.0"
+  },
+  "private": false,
+  "publishConfig": {
+    "access": "public"
   }
 }
