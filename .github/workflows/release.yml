@@ -36,6 +36,7 @@ jobs:
           cache-dependency-path: |
             adapter/package-lock.json
             pi-bridge-core/package-lock.json
+      - run: npm install -g npm@^11.15.0
       - run: npm ci --ignore-scripts
         working-directory: pi-bridge-core
       - run: npm run build
