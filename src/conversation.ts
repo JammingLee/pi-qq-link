@@ -925,7 +925,7 @@ export class ConversationManager {
     this.disposed = true;
     this.handoffStop?.();
     this.handoffStop = undefined;
-    releaseLeasesForPid(process.pid, "qq:");
+    releaseLeasesForPid(process.pid);
     for (const pending of this.sessions.values()) void pending.then((s) => s.dispose()).catch(() => {});
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();

@@ -11,7 +11,7 @@
 - Added a persistent group attachment cache with TTL and capacity limits, plus OCR plain-text fallback and image-only PDF page-vision fallback.
 - Aligned active group message, recall and group-admin rate limits with official limits; added OCR tessdata fallback and official voice ASR/WAV metadata handling.
 - Treat RESUMED as ready and perform a fresh identify after gateway session expiry.
-- Persist lease-blocked messages for retry and retain other adapters/TUI leases during QQ cleanup.
+- Persist lease-blocked messages for retry and release process-owned leases during QQ cleanup.
 - Restore regression tests and CI, including the shared core checkout.
 
 
