@@ -9,6 +9,7 @@ const readme = readFileSync(join(root, "README.md"), "utf8");
 const published = process.argv.includes("--published");
 const candidates = [
   join(process.env.HOME || "", "Documents", "Obsidian Vault", "Project", "My Projects", "pi-qq-link", "发布与迭代.md"),
+  join(process.env.HOME || "", "Documents", "Obsidian Vault", "Project", "pi-qq-link", "发布与迭代.md"),
   join(process.env.HOME || "", "Documents", "Obsidian Vault", "项目", "我的项目", "pi-qq-link", "发布与迭代.md"),
 ];
 const notePath = candidates.find(existsSync);

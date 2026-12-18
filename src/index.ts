@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { existsSync, statSync } from "node:fs";
 import { loadConfig, saveConfig, readRuntimeState, writeRuntimeState, READ_ONLY_TOOLS, CONFIG_DIR, configForScene, type BridgeConfig } from "./config.ts";
 import { QqClient } from "./qq-client.ts";
-import { ConversationManager, chunkReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
+import { ConversationManager, chunkReply, chunkMarkdownReply, markdownForQq, summarizeSessionMessage } from "./conversation.ts";
 import type { QqInbound } from "./security.ts";
 import { sessionKey } from "./security.ts";
 import { CommandButtons, InteractionDedupe } from "./interactions.ts";
@@ -20,6 +20,11 @@ import { SerialOutputQueue, TaskActivityGate, TaskStateMachine } from "./task-st
 import { renderLayout, type LayoutMode } from "./layout.ts";
 import { terminateDescendants } from "./process-tree.ts";
 import { TaskJournal } from "./task-journal.ts";
+import { GroupContextStore } from "./group-context.ts";
+import { GroupStateStore } from "./group-state.ts";
+import { prepareAttachments } from "./attachments.ts";
+import { AttachmentCache, attachmentCacheKey } from "./attachment-cache.ts";
+import { resolveGroupOpenid, groupTargetFrom } from "./group-target.ts";
 
 const RESUME_PAGE_SIZE = 4;
 
@@ -185,8 +190,27 @@ export async function handleSlashCommand(input: string, config: BridgeConfig, ms
       }
       case "stop": return await manager.stopCurrent(msg) ? "已停止当前生成。" : "当前没有正在进行的生成。";
       case "recall": {
-        const id = await client.recall(msg, arg || undefined);
-        return `已撤回机器人消息：${id}`;
+        const confirmed = /^confirm\s+/.test(arg);
+        const requested = confirmed ? arg.replace(/^confirm\s+/, "").trim() : arg.trim();
+        if (msg.kind === "group" && requested && !client.wasSent(msg, requested)) {
+          if (!config.groupAdminTools) return "撤回其他成员消息需先在私聊开启 groupAdminTools，并确保机器人已获群管理员授权。";
+          if (!confirmed) return "撤回成员消息可能影响群聊，请二次确认：/recall confirm <消息ID>";
+        }
+        const id = await client.recall(msg, requested || undefined);
+        return `已撤回消息：${id}`;
+      }
+      case "group": {
+        const [sub = "status", ...rest] = arg.split(/\s+/);
+        const groupOpenid = resolveGroupOpenid(config.allowedGroupOpenids, rest[0], msg.kind === "group" ? msg.conversationOpenid : undefined);
+        if (sub === "info") return JSON.stringify(await client.getGroupInfo(groupOpenid), null, 2);
+        if (sub === "announces") return JSON.stringify(await client.getGroupAnnouncements(groupOpenid, rest[1] || "", Number(rest[2]) || 10), null, 2);
+        if (sub === "members") return JSON.stringify(await client.getGroupMembers(groupOpenid, rest[1] || ""), null, 2);
+        if (sub === "state" || sub === "status") {
+          const state = await client.getGroupBotState(groupOpenid);
+          const local = new GroupStateStore().get(groupOpenid);
+          return [`群：${groupOpenid}`, `角色：${state.member_role || "未知"}`, `主动消息：${state.allow_proactive_msg ? "允许" : "禁止"}`, `接收范围：${state.recv_msg_setting || "未知"}`, `管理员权限：${JSON.stringify(state.admin_permissions || [])}`, local ? `最近事件：${local.type}（${local.timestamp || local.updatedAt}）` : "暂无本地状态事件"].join("\n");
+        }
+        return "用法：/group status | /group info | /group announces [cursor] [limit] | /group members [cursor]";
       }
       case "layout": {
         if (msg.kind !== "c2c") return "/layout 仅限与机器人私聊使用。";
@@ -271,6 +295,7 @@ export function formatHelp(config: BridgeConfig) {
     "/usage - 查看会话 Token、工具调用和累计费用",
     "/stop - 停止当前生成，不停止后台",
     "/recall - 撤回上一条机器人消息；/recall 消息ID - 撤回指定消息",
+    "/group - 查看群状态、基本信息、公告或成员列表",
     "/remind - 查看提醒；/remind 时间 内容 - 创建提醒；/remind cancel 编号 - 取消",
     "/actions - 显示继续、停止、新会话、状态快捷按钮",
     "/form [邮箱|手机号|数字] - 打开对应校验表单；无参数显示快捷选项",
@@ -297,6 +322,7 @@ export function formatStatus(config: BridgeConfig) {
     `**QQ 后台**：${status.state}｜${serviceLabel(status.service.backend)}：${status.service.installed ? "已安装" : "未安装"}`,
     `**AppID**：${config.appId}｜环境：${config.sandbox ? "沙箱" : "正式"}`,
     `**授权**：用户 ${config.allowedUserOpenids.length}｜群 ${config.allowedGroupOpenids.length}`,
+    `**群聊**：${config.groupReplyMode === "all" ? "全量回复" : "仅 @ 回复"}｜上下文 ${config.groupContextEnabled ? "开启" : "关闭"}｜被动回复上限 ${config.groupPassiveReplyLimit}`,
     `**工具**：\n• 文件：read、grep、find、ls\n• 执行：bash、edit、write\n• 联网：web_search、source_check、fetch_content、get_search_content、web_enable\n• 其他：todo、Plannotator、ask_user_question、skill_exec、qq_send_file、qq_send_media、qq_speak、qq_remind`,
     `**回复格式**：${config.replyFormat === "markdown" ? "Markdown" : "纯文本"}`,
     `**单聊流式**：${config.streamReplies ? "开启" : "关闭"}`,
@@ -310,7 +336,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
   if (msg.kind !== "c2c") return "/config 仅限与机器人私聊使用。";
   const runtime = readRuntimeState();
   const previous = readRuntimeState();
-  if (!args) return ["运行时配置（私聊）：", ...Object.keys(runtime.config).length ? Object.entries(runtime.config).map(([key, value]) => `${key} = ${JSON.stringify(value)}`) : ["无覆盖，全部使用 config.json"], `会话工作区覆盖: ${Object.keys(runtime.workspaces).length} 项`, "可修改：allowedUserOpenids、allowedGroupOpenids、allowedTools、workspace、promptTimeoutSec、watchdogSec、progressNotifySec、maxQueuedMessages、maxReplyChunks、replyFormat、streamReplies、quickActions、userTools、groupTools、denyTools、dangerousConfirm"].join("\n");
+  if (!args) return ["运行时配置（私聊）：", ...Object.keys(runtime.config).length ? Object.entries(runtime.config).map(([key, value]) => `${key} = ${JSON.stringify(value)}`) : ["无覆盖，全部使用 config.json"], `会话工作区覆盖: ${Object.keys(runtime.workspaces).length} 项`, "可修改：allowedUserOpenids、allowedGroupOpenids、allowedTools、workspace、promptTimeoutSec、watchdogSec、progressNotifySec、maxQueuedMessages、maxReplyChunks、replyFormat、streamReplies、quickActions、userTools、groupTools、denyTools、dangerousConfirm、groupReplyMode、groupContextEnabled、groupContextLimit、groupMemberEvents、groupAdminTools、groupPassiveReplyLimit、groupAttachmentCacheEnabled、groupAttachmentCacheTtlSec、groupAttachmentCacheMaxMb"].join("\n");
   const sceneKeys = new Set(["streamReplies", "replyLayout", "progressNotifySec", "maxReplyChunks", "quickActions"]);
   const [key, ...parts] = args.split(/\s+/);
   const value = parts.join(" ");
@@ -326,7 +352,7 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
     }
     writeRuntimeState(runtime); Object.assign(config, loadConfig()!); return "已清除运行时配置覆盖。";
   }
-  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "watchdogSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "replyLayout", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll"]);
+  const allowed = new Set(["allowedUserOpenids", "allowedGroupOpenids", "allowedTools", "workspace", "promptTimeoutSec", "watchdogSec", "progressNotifySec", "maxQueuedMessages", "maxReplyChunks", "replyFormat", "replyLayout", "streamReplies", "quickActions", "userTools", "groupTools", "denyTools", "dangerousConfirm", "quoteReplies", "verifyMarkdownImages", "allowMentionAll", "groupReplyMode", "groupContextEnabled", "groupContextLimit", "groupMemberEvents", "groupAdminTools", "groupPassiveReplyLimit", "groupAttachmentCacheEnabled", "groupAttachmentCacheTtlSec", "groupAttachmentCacheMaxMb"]);
   if (!allowed.has(key)) return `不支持的配置项：${key}`;
   if (!value) return `请提供值，例如 /config ${key} ...`;
   let parsed: unknown = value;
@@ -368,9 +394,23 @@ async function updateRuntimeConfig(args: string, config: BridgeConfig, msg: QqIn
   } else if (key === "verifyMarkdownImages") {
     if (value !== "true" && value !== "false") return "verifyMarkdownImages 只能是 true 或 false。";
     parsed = value === "true";
+  } else if (key === "groupReplyMode") {
+    if (value !== "mention" && value !== "all") return "groupReplyMode 只能是 mention 或 all。";
+    parsed = value;
+  } else if (["groupContextEnabled", "groupMemberEvents", "groupAdminTools", "groupAttachmentCacheEnabled"].includes(key)) {
+    if (value !== "true" && value !== "false") return `${key} 只能是 true 或 false。`;
+    parsed = value === "true";
   } else if (key === "allowMentionAll") {
     if (value !== "true" && value !== "false") return "allowMentionAll 只能是 true 或 false。";
     parsed = value === "true";
+  } else if (key === "groupAttachmentCacheTtlSec") {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 60 || n > 604800) return "groupAttachmentCacheTtlSec 需在 60-604800 秒之间。";
+    parsed = n;
+  } else if (key === "groupAttachmentCacheMaxMb") {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 16 || n > 4096) return "groupAttachmentCacheMaxMb 需在 16-4096 MB 之间。";
+    parsed = n;
   } else {
     const n = Number(value); if (!Number.isFinite(n)) return "配置值必须是数字。"; parsed = n;
   }
@@ -424,6 +464,7 @@ let activeClient: QqClient | undefined;
 let activeManager: ConversationManager | undefined;
 let activeScheduler: ReminderScheduler | undefined;
 let activeForms: QQFormManager | undefined;
+let leaseRetryTimer: ReturnType<typeof setInterval> | undefined;
 
 export default function qqBridge(pi: ExtensionAPI) {
   if (process.env.PI_QQ_CHILD_SESSION === "1" || activeClient) return;
@@ -440,6 +481,10 @@ export default function qqBridge(pi: ExtensionAPI) {
     if (!config) { setStatus("QQ: 未配置"); return "未配置：请设置 AppID/AppSecret"; }
     stop();
     const conversations = new ConversationManager(config);
+    const groupContext = new GroupContextStore();
+    const groupState = new GroupStateStore();
+    const attachmentCache = new AttachmentCache(undefined, config.groupAttachmentCacheMaxMb * 1024 * 1024, config.groupAttachmentCacheTtlSec);
+    conversations.groupContext = groupContext;
     conversations.onWatchdog = () => terminateDescendants(process.pid, "SIGKILL");
     const buttons = new CommandButtons(join(CONFIG_DIR, "buttons.json"));
     const interactionDedupe = new InteractionDedupe(join(CONFIG_DIR, "interactions.json"));
@@ -460,6 +505,44 @@ export default function qqBridge(pi: ExtensionAPI) {
     const client = new QqClient(config);
     activeClient = client;
     conversations.attachmentReader = (url) => client.downloadAttachment(url);
+    conversations.groupApi = {
+      info: (groupOpenid) => client.getGroupInfo(groupOpenid),
+      announcements: (groupOpenid, cursor, limit) => client.getGroupAnnouncements(groupOpenid, cursor, limit),
+      botState: (groupOpenid) => client.getGroupBotState(groupOpenid),
+      members: (groupOpenid, cursor) => client.getGroupMembers(groupOpenid, cursor),
+      member: (groupOpenid, memberOpenid) => client.getGroupMember(groupOpenid, memberOpenid),
+    };
+    conversations.groupAdminApi = {
+      recall: (groupOpenid, messageId) => client.recall(groupTargetFrom({ kind: "group", eventId: "group-admin", messageId: "", authorOpenid: "", conversationOpenid: groupOpenid, content: "", timestamp: "", messageType: 0, messageSeq: "", activeOnly: true, attachments: [] }, groupOpenid), messageId),
+      removeMembers: (groupOpenid, memberOpenids) => client.removeGroupMembers(groupOpenid, memberOpenids),
+      blacklist: (groupOpenid, cursor, limit) => client.getGroupBlacklist(groupOpenid, cursor, limit),
+      blacklistAdd: (groupOpenid, memberOpenids) => client.modifyGroupBlacklist(groupOpenid, "add", memberOpenids),
+      blacklistRemove: (groupOpenid, memberOpenids) => client.modifyGroupBlacklist(groupOpenid, "del", memberOpenids),
+      muteState: (groupOpenid) => client.getGroupMuteState(groupOpenid),
+      mute: (groupOpenid, members) => client.setGroupMemberMute(groupOpenid, members),
+      joinRequests: (groupOpenid, cursor, limit) => client.getGroupJoinRequests(groupOpenid, cursor, limit),
+      approveJoinRequest: (groupOpenid, memberOpenid, body) => client.approveGroupJoinRequest(groupOpenid, memberOpenid, body),
+      approvalStrategies: (cursor, limit) => client.listJoinApprovalStrategies(cursor, limit),
+      createApprovalStrategy: (body) => client.createJoinApprovalStrategy(body),
+      updateApprovalStrategy: (strategyId, body) => client.updateJoinApprovalStrategy(strategyId, body),
+      executeApprovalStrategy: (strategyId) => client.executeJoinApprovalStrategy(strategyId),
+      modifyApprovalWhitelist: (strategyId, op, whitelistUsers) => client.modifyJoinApprovalWhitelist(strategyId, op, whitelistUsers),
+      deleteApprovalStrategy: (strategyId) => client.deleteJoinApprovalStrategy(strategyId),
+    };
+    conversations.groupAttachmentText = async (groupOpenid, attachmentId) => {
+      const found = groupContext.findAttachment(groupOpenid, attachmentId);
+      if (!found) throw new Error("群上下文中不存在该附件，可能已过期或被清理");
+      const cacheKey = attachmentCacheKey(groupOpenid, attachmentId, found.attachment.filename, found.attachment.size);
+      return prepareAttachments([found.attachment], async (url) => {
+        if (config.groupAttachmentCacheEnabled) {
+          const cached = await attachmentCache.get(cacheKey);
+          if (cached) return cached;
+        }
+        const downloaded = await client.downloadAttachment(url);
+        if (config.groupAttachmentCacheEnabled) await attachmentCache.put(cacheKey, downloaded);
+        return downloaded;
+      });
+    };
     conversations.fileSender = async (msg, path) => {
       const seq = conversations.dedupe.nextSeq(msg);
       await client.sendFile(msg, path, seq);
@@ -471,6 +554,12 @@ export default function qqBridge(pi: ExtensionAPI) {
       await client.sendMedia(msg, path, type, seq);
       conversations.dedupe.advance(msg);
       logEvent("message.media_sent", { messageId: msg.messageId, kind: msg.kind, path, type });
+    };
+    conversations.urlMediaSender = async (msg, url, type) => {
+      const seq = conversations.dedupe.nextSeq(msg);
+      const messageId = await client.sendMediaFromUrl(msg, url, type, seq);
+      conversations.dedupe.advance(msg);
+      logEvent("message.url_media_sent", { messageId: msg.messageId, kind: msg.kind, url, type, sentMessageId: messageId });
     };
     conversations.materialUploader = async (path) => {
       const result = await client.uploadMaterialImage(path);
@@ -485,6 +574,40 @@ export default function qqBridge(pi: ExtensionAPI) {
       const seq = conversations.dedupe.nextSeq(msg);
       await client.reply(msg, text, seq, undefined, true);
       conversations.dedupe.advance(msg);
+    };
+    const requireGroupMessageId = (messageId: string | undefined, label: string) => {
+      if (!messageId) throw new Error(`${label}未返回 QQ 消息 ID`);
+      return messageId;
+    };
+    conversations.groupSender = async (msg, text) => {
+      const messageIds: string[] = [];
+      const chunks = chunkMarkdownReply(text);
+      for (const chunk of chunks) {
+        const messageId = requireGroupMessageId(await client.reply(msg, chunk, 1, undefined, true), "QQ 群文本发送");
+        messageIds.push(messageId);
+        logEvent("message.group_sent", { sourceEventId: msg.eventId, targetGroupOpenid: msg.conversationOpenid, messageId, chunks: chunks.length });
+      }
+      return messageIds;
+    };
+    conversations.groupFileSender = async (msg, path) => {
+      const messageId = requireGroupMessageId(await client.sendFile(msg, path, 1), "QQ 群文件发送");
+      logEvent("message.group_file_sent", { sourceEventId: msg.eventId, targetGroupOpenid: msg.conversationOpenid, messageId, path });
+      return [messageId];
+    };
+    conversations.groupMediaSender = async (msg, path, type) => {
+      const messageId = requireGroupMessageId(await client.sendMedia(msg, path, type, 1), "QQ 群媒体发送");
+      logEvent("message.group_media_sent", { sourceEventId: msg.eventId, targetGroupOpenid: msg.conversationOpenid, messageId, path, type });
+      return [messageId];
+    };
+    conversations.groupUrlMediaSender = async (msg, url, type) => {
+      const messageId = requireGroupMessageId(await client.sendMediaFromUrl(msg, url, type, 1), "QQ 群 URL 媒体发送");
+      logEvent("message.group_url_media_sent", { sourceEventId: msg.eventId, targetGroupOpenid: msg.conversationOpenid, messageId, url, type });
+      return [messageId];
+    };
+    conversations.groupCardSender = async (msg, card) => {
+      const messageId = requireGroupMessageId(await client.sendTuwenCard(msg, card, 1), "QQ 群卡片发送");
+      logEvent("message.group_card_sent", { sourceEventId: msg.eventId, targetGroupOpenid: msg.conversationOpenid, messageId, title: card.title });
+      return [messageId];
     };
     const recoveryNotices = new Map<string, QqInbound>();
     client.on("status", (state, detail) => {
@@ -543,6 +666,10 @@ export default function qqBridge(pi: ExtensionAPI) {
       return `**任务状态**：${state.phase}｜已用：${elapsed}｜队列：${conversations.queuedMessages}`;
     };
     const handle = async (msg: QqInbound, onSettled?: (ok: boolean) => void) => {
+      if (msg.kind === "group" && msg.mentioned === false && config.groupReplyMode === "mention") {
+        logEvent("message.group_context_only", { messageId: msg.messageId, groupOpenid: msg.conversationOpenid });
+        return "ignored";
+      }
       const raw = msg.content.trim();
       const formCommand = /^\/form(?:\s+|$)/i.test(raw);
       const naturalForm = /表单|form/i.test(raw) && !/不要|无需|不用.*表单/i.test(raw);
@@ -751,7 +878,13 @@ export default function qqBridge(pi: ExtensionAPI) {
           await client.reply(msg, text.slice(0, 1800), conversations.dedupe.nextSeq(msg), undefined, false);
           conversations.dedupe.advance(msg);
         }).catch(() => {});
-      }, onSettled);
+      }, onSettled, async (firstDeferred) => {
+        if (!firstDeferred) return;
+        await outputQueue.run(sessionKey(msg), async () => {
+          await client.reply(msg, "当前 Pi 会话正由其他客户端使用，消息已排队，释放后会自动处理。", conversations.dedupe.nextSeq(msg), undefined, false);
+          conversations.dedupe.advance(msg);
+        }).catch(() => {});
+      });
       if (result === "busy") {
         logEvent("message.queue_full", { messageId: msg.messageId });
         void client.reply(msg, "当前待处理消息较多，请稍后再发。", 1).catch(() => {});
@@ -787,6 +920,18 @@ export default function qqBridge(pi: ExtensionAPI) {
     conversations.reminderScheduler = scheduler;
     activeScheduler = scheduler;
     scheduler.start();
+    client.on("groupContext", (msg) => {
+      if (!config.groupContextEnabled) return;
+      groupContext.add(msg, config.groupContextLimit);
+      logEvent("group.context_saved", { messageId: msg.messageId, groupOpenid: msg.conversationOpenid, attachments: msg.attachments.length });
+    });
+    client.on("groupEvent", (event) => {
+      groupState.apply(event);
+      logEvent("group.state_changed", { type: event.type, groupOpenid: event.groupOpenid });
+      if (["GROUP_BOT_PROACTIVE_MSG_CHANGE", "GROUP_BOT_RECV_SCOPE_CHANGE", "GROUP_BOT_PERMISSION_CHANGE", "GROUP_MEMBER_ROLE_CHANGE", "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT"].includes(event.type)) {
+        ctx.ui.notify(`QQ 群状态变更：${event.type}`, "info");
+      }
+    });
     client.on("message", handle);
     client.on("interaction", async (interaction) => {
       const msg: QqInbound = {
@@ -838,11 +983,16 @@ export default function qqBridge(pi: ExtensionAPI) {
       if (reply) await replyCommand(client, msg, reply).catch((error) => logEvent("message.interaction_reply_failed", { interactionId: interaction.id, error: error instanceof Error ? error.message : String(error) }));
     });
     client.start();
+    const retryLeaseBlocked = () => { for (const pending of conversations.dedupe.pendingLeaseBlocked()) void handle(pending); };
+    leaseRetryTimer = setInterval(retryLeaseBlocked, 15_000);
+    leaseRetryTimer.unref?.();
+    retryLeaseBlocked();
     for (const pending of conversations.dedupe.pendingDeliveries()) handle(pending.msg);
     return config.sandbox ? "QQ 沙箱连接已启动" : "QQ 正式连接已启动";
   }
 
   function stop(ctx?: ExtensionContext) {
+    if (leaseRetryTimer) clearInterval(leaseRetryTimer); leaseRetryTimer = undefined;
     activeClient?.stop(); activeClient = undefined;
     activeScheduler?.stop(); activeScheduler = undefined;
     activeForms?.clear(); activeForms = undefined;

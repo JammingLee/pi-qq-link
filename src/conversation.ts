@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { readState, writeState, readRuntimeState, writeRuntimeState, STATE_PATH, type BridgeConfig } from "./config.ts";
-import { sanitizePrompt, sessionKey, filterRemoteTools, liveMessage, type QqInbound } from "./security.ts";
+import { sanitizePrompt, sessionKey, filterRemoteTools, liveMessage, inboundMetadataText, type QqInbound } from "./security.ts";
 import { prepareAttachments, type PromptImage } from "./attachments.ts";
 import { createSkillToolExtension } from "./skill-exec.ts";
 import { createQqFileToolExtension } from "./file-tool.ts";
@@ -12,6 +12,11 @@ import { createReminderToolExtension } from "./reminder-tool.ts";
 import { createQQFormToolExtension } from "./forms-tool.ts";
 import { createQQCardToolExtension } from "./card-tool.ts";
 import { createQQMentionToolExtension } from "./mention-tool.ts";
+import { createQQGroupSendToolExtension } from "./group-send-tool.ts";
+import { createQQGroupAssetToolsExtension } from "./group-assets-tool.ts";
+import { createQQGroupToolsExtension, type GroupApi } from "./group-tools.ts";
+import { createQQGroupAdminToolExtension, type GroupAdminApi } from "./group-admin-tool.ts";
+import { GroupContextStore } from "./group-context.ts";
 import { expandPromptTemplate as expandLoadedPromptTemplate, type QqPromptTemplate } from "./prompt-templates.ts";
 import type { ReminderScheduler } from "./scheduler.ts";
 import { logEvent } from "./logger.ts";
@@ -21,10 +26,11 @@ import type { FormAnswerMailbox } from "./form-store.ts";
 import { assertSessionLease, releaseLeasesForPid, releaseSessionLease, startHandoffWatcher } from "pi-bridge-core";
 
 type Claim = {
-  status: "processing" | "delivery_failed" | "done" | "failed";
+  status: "processing" | "delivery_failed" | "lease_blocked" | "done" | "failed";
   pid: number; updatedAt: number; nextSeq: number;
   stage?: "queued" | "running" | "delivering";
   answer?: string[]; pendingIndex?: number; error?: string; message?: QqInbound;
+  leaseNoticeSent?: boolean;
 };
 type Store = { version: 3; messages: Record<string, Claim>; sessions: Record<string, string> };
 
@@ -47,6 +53,7 @@ function withStoreLock<T>(fn: () => T): T {
 }
 
 const SCHEDULED_RESUME_MAX_AGE_MS = 5 * 60 * 1000;
+const LEASE_RETRY_MS = 15_000;
 
 export class DedupeStore {
   private read(): Store { return store(); }
@@ -57,12 +64,12 @@ export class DedupeStore {
   private claimLocked(msg: QqInbound) {
     const s = this.read(); s.messages ||= {}; s.sessions ||= {};
     const now = Date.now();
-    for (const [key, value] of Object.entries(s.messages)) if (now - value.updatedAt > 86_400_000) delete s.messages[key];
+    for (const [key, value] of Object.entries(s.messages)) if (now - value.updatedAt > 86_400_000 && value.status !== "lease_blocked") delete s.messages[key];
     const key = dedupeKey(msg);
     const legacyKey = Object.keys(s.messages).find((candidate) => candidate === `${msg.messageId}:${msg.messageSeq}` || candidate.startsWith(`${msg.messageId}:`));
     if (legacyKey && legacyKey !== key) { s.messages[key] = s.messages[legacyKey]; delete s.messages[legacyKey]; }
     const old = s.messages[key];
-    const reclaimable = old && (old.status === "processing" || old.status === "delivery_failed") && (!alive(old.pid) || Boolean(old.answer?.length));
+    const reclaimable = old && (old.status === "lease_blocked" ? now - old.updatedAt >= LEASE_RETRY_MS : (old.status === "processing" || old.status === "delivery_failed") && (!alive(old.pid) || Boolean(old.answer?.length)));
     if (old && !reclaimable) return false;
     s.messages[key] = { ...old, status: "processing", pid: process.pid, updatedAt: now, nextSeq: old?.nextSeq || 1, stage: old?.answer?.length ? "delivering" : "queued" };
     this.write(s); return true;
@@ -94,6 +101,19 @@ export class DedupeStore {
     return Object.values(this.read().messages)
       .filter((entry) => entry.message && entry.answer?.length && (entry.status === "processing" || entry.status === "delivery_failed"))
       .map((entry) => ({ msg: entry.message!, chunks: entry.answer!.slice(entry.pendingIndex || 0) }));
+  }
+  deferLeaseBlocked(msg: QqInbound): boolean {
+    return withStoreLock(() => {
+      const s = this.read(); const key = dedupeKey(msg); const old = s.messages[key];
+      if (!old) return false;
+      const first = !old.leaseNoticeSent;
+      s.messages[key] = { ...old, status: "lease_blocked", stage: "queued", leaseNoticeSent: true, error: "Session is leased by another Pi client", message: msg, updatedAt: Date.now() };
+      this.write(s); return first;
+    });
+  }
+  pendingLeaseBlocked(): QqInbound[] {
+    const cutoff = Date.now() - LEASE_RETRY_MS;
+    return Object.values(this.read().messages).filter((entry) => entry.status === "lease_blocked" && entry.message && entry.updatedAt <= cutoff).map((entry) => entry.message!);
   }
   markDeliveryFailed(msg: QqInbound, error: string) {
     withStoreLock(() => {
@@ -264,6 +284,16 @@ export class ConversationManager {
   materialUploader?: (path: string) => Promise<{ url: string; previewUrl: string }>;
   cardSender?: (msg: QqInbound, card: { title: string; description: string; url: string; picUrl: string }) => Promise<void>;
   mentionSender?: (msg: QqInbound, text: string) => Promise<void>;
+  groupSender?: (msg: QqInbound, text: string) => Promise<string[]>;
+  groupFileSender?: (msg: QqInbound, path: string) => Promise<string[]>;
+  groupMediaSender?: (msg: QqInbound, path: string, type: 1 | 2 | 3) => Promise<string[]>;
+  groupCardSender?: (msg: QqInbound, card: { title: string; description: string; url: string; picUrl: string }) => Promise<string[]>;
+  urlMediaSender?: (msg: QqInbound, url: string, type: 1 | 2 | 3) => Promise<void>;
+  groupUrlMediaSender?: (msg: QqInbound, url: string, type: 1 | 2 | 3) => Promise<string[]>;
+  groupContext?: GroupContextStore;
+  groupApi?: GroupApi;
+  groupAdminApi?: GroupAdminApi;
+  groupAttachmentText?: (groupOpenid: string, attachmentId: string) => Promise<string | { text: string; images: PromptImage[] }>;
   reminderScheduler?: ReminderScheduler;
   formAsk?: (msg: QqInbound, question: string, options: string[], multiple: boolean, validation?: { type: string; pattern?: string }, timeoutSec?: number) => Promise<string[]>;
   formAnswerMailbox?: FormAnswerMailbox;
@@ -312,7 +342,7 @@ export class ConversationManager {
       };
       loader = new DefaultResourceLoader({
         cwd: workspace, agentDir: getAgentDir(), noExtensions: false, noPromptTemplates: false, noThemes: true, noContextFiles: true,
-        systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. For local screenshots or charts that should appear inside Markdown, use qq_markdown_image to upload them to QQ material management. For a news item, report result or link preview, use qq_send_card. To mention a group member or the whole group, use qq_mention; @everyone is disabled unless the owner explicitly enables it. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. When the user authorizes a multi-step plan, acknowledge once with a short receipt such as “已收到，正在执行”, then execute without repeating the full instruction. Finish with a concise per-item report and verification evidence. Never claim an action completed unless it was actually executed and verified. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.${msg.kind === "group" ? " Group chat style: keep the reply compact and preferably one complete message. Avoid long reports, repeated progress text and unnecessary nesting. If details are long, give a short summary first and offer the full report as a file." : ""}`,
+        systemPromptOverride: (base) => `${base || ""}\n\nYou are serving a remote QQ user. Replies are sent as QQ Markdown by default. Lead with the conclusion and use concise headings, **bold**, *italic*, bullet lists, numbered steps, and blank lines between sections. Avoid tables and code fences; the bridge converts tables to key-value bullets. If the user asks for plain text, avoid Markdown modifiers. The owner has authorized Pi tool access for this QQ session, including bash, write and edit, subject to per-user and per-group tool policies. Dangerous bash commands may require explicit user confirmation. Global Pi extensions and skills are shared with this session. When a skill matches, read its SKILL.md and use skill_exec to run its scripts or declared commands; skill_exec does not invoke a shell. When the user asks to send a generated file to QQ, use qq_send_file with the saved file path. When the user asks in a private chat to send text, a summary or a report to a QQ group, use qq_send_group; it only accepts whitelisted groups and defaults to the sole allowed group. When the user asks in a private chat to send a file, image, video, voice or card to a QQ group, use qq_send_group_file, qq_send_group_media or qq_send_group_card. For public HTTPS media URLs use qq_send_url_media or qq_send_group_url_media. Use qq_group_context to inspect recent whitelisted-group messages and qq_group_read_attachment to read a group attachment; use qq_group_info, qq_group_announcements, qq_group_bot_state, qq_group_members and qq_group_member_info for official group data. If qq_group_admin is available, use it only after explicit user authorization; destructive actions automatically open a QQ confirmation form and are cancelled if the user does not confirm. Never claim a group send succeeded unless the corresponding tool returned success. For local screenshots or charts that should appear inside Markdown, use qq_markdown_image to upload them to QQ material management. For a news item, report result or link preview, use qq_send_card. To mention a group member or the whole group, use qq_mention; @everyone is disabled unless the owner explicitly enables it. When you need the user to choose, confirm, or provide structured information, call qq_ask instead of ask_user_question; qq_ask renders QQ buttons or waits for a text reply. When the user authorizes a multi-step plan, acknowledge once with a short receipt such as “已收到，正在执行”, then execute without repeating the full instruction. Finish with a concise per-item report and verification evidence. Never claim an action completed unless it was actually executed and verified. Image attachments are provided as visual input; analyze their content directly instead of asking the user to resend. OCR text may contain noise or stray symbols; use it only as a hint, clean it up, and never reproduce raw OCR punctuation or control symbols in your answer.${msg.kind === "group" ? " Group chat style: keep the reply compact and preferably one complete message. Avoid long reports, repeated progress text and unnecessary nesting. If details are long, give a short summary first and offer the full report as a file." : ""}`,
         extensionFactories: [
           (pi) => {
             pi.on("tool_call", async (event) => {
@@ -347,7 +377,10 @@ export class ConversationManager {
           createQqMediaToolExtension(workspace, async (target, path, type) => {
             if (!this.mediaSender) throw new Error("QQ 媒体发送未配置");
             await this.mediaSender(target, path, type);
-          }, toolMsg, this.materialUploader ? async (path) => (await this.materialUploader!(path)).url : undefined),
+          }, toolMsg, this.materialUploader ? async (path) => (await this.materialUploader!(path)).url : undefined, async (target, url, type) => {
+            if (!this.urlMediaSender) throw new Error("QQ URL 媒体发送未配置");
+            await this.urlMediaSender(target, url, type);
+          }),
           createReminderToolExtension(this.reminderScheduler!, toolMsg),
           createQQFormToolExtension((question, options, multiple, validation, timeoutSec) => {
             if (!this.formAsk) throw new Error("QQ 表单未初始化");
@@ -361,6 +394,119 @@ export class ConversationManager {
             if (!this.mentionSender) throw new Error("QQ 原生提醒未配置");
             await this.mentionSender(target, text);
           }, this.config.allowMentionAll, toolMsg),
+          createQQGroupSendToolExtension(async (target, text) => {
+            if (!this.groupSender) throw new Error("QQ 群发未配置");
+            return this.groupSender(target, text);
+          }, this.config.allowedGroupOpenids, toolMsg),
+          createQQGroupAssetToolsExtension(workspace, {
+            file: async (target, path) => {
+              if (!this.groupFileSender) throw new Error("QQ 群文件发送未配置");
+              return this.groupFileSender(target, path);
+            },
+            media: async (target, path, type) => {
+              if (!this.groupMediaSender) throw new Error("QQ 群媒体发送未配置");
+              return this.groupMediaSender(target, path, type);
+            },
+            mediaUrl: async (target, url, type) => {
+              if (!this.groupUrlMediaSender) throw new Error("QQ 群 URL 媒体发送未配置");
+              return this.groupUrlMediaSender(target, url, type);
+            },
+            card: async (target, card) => {
+              if (!this.groupCardSender) throw new Error("QQ 群卡片发送未配置");
+              return this.groupCardSender(target, card);
+            },
+          }, this.materialUploader, this.config.allowedGroupOpenids, toolMsg),
+          createQQGroupToolsExtension({
+            info: (groupOpenid) => {
+              if (!this.groupApi) throw new Error("QQ 群接口未配置");
+              return this.groupApi.info(groupOpenid);
+            },
+            announcements: (groupOpenid, cursor, limit) => {
+              if (!this.groupApi) throw new Error("QQ 群接口未配置");
+              return this.groupApi.announcements(groupOpenid, cursor, limit);
+            },
+            botState: (groupOpenid) => {
+              if (!this.groupApi) throw new Error("QQ 群接口未配置");
+              return this.groupApi.botState(groupOpenid);
+            },
+            members: (groupOpenid, cursor) => {
+              if (!this.groupApi) throw new Error("QQ 群接口未配置");
+              return this.groupApi.members(groupOpenid, cursor);
+            },
+            member: (groupOpenid, memberOpenid) => {
+              if (!this.groupApi) throw new Error("QQ 群接口未配置");
+              return this.groupApi.member(groupOpenid, memberOpenid);
+            },
+          }, this.groupContext || new GroupContextStore(), async (groupOpenid, attachmentId) => {
+            if (!this.groupAttachmentText) throw new Error("QQ 群附件读取未配置");
+            return this.groupAttachmentText(groupOpenid, attachmentId);
+          }, this.config.allowedGroupOpenids, toolMsg),
+          createQQGroupAdminToolExtension({
+            recall: (groupOpenid, messageId) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.recall(groupOpenid, messageId);
+            },
+            removeMembers: (groupOpenid, memberOpenids) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.removeMembers(groupOpenid, memberOpenids);
+            },
+            blacklist: (groupOpenid, cursor, limit) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.blacklist(groupOpenid, cursor, limit);
+            },
+            blacklistAdd: (groupOpenid, memberOpenids) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.blacklistAdd(groupOpenid, memberOpenids);
+            },
+            blacklistRemove: (groupOpenid, memberOpenids) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.blacklistRemove(groupOpenid, memberOpenids);
+            },
+            muteState: (groupOpenid) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.muteState(groupOpenid);
+            },
+            mute: (groupOpenid, members) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.mute(groupOpenid, members);
+            },
+            joinRequests: (groupOpenid, cursor, limit) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.joinRequests(groupOpenid, cursor, limit);
+            },
+            approveJoinRequest: (groupOpenid, memberOpenid, body) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.approveJoinRequest(groupOpenid, memberOpenid, body);
+            },
+            approvalStrategies: (cursor, limit) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.approvalStrategies(cursor, limit);
+            },
+            createApprovalStrategy: (body) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.createApprovalStrategy(body);
+            },
+            updateApprovalStrategy: (strategyId, body) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.updateApprovalStrategy(strategyId, body);
+            },
+            executeApprovalStrategy: (strategyId) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.executeApprovalStrategy(strategyId);
+            },
+            modifyApprovalWhitelist: (strategyId, op, whitelistUsers) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.modifyApprovalWhitelist(strategyId, op, whitelistUsers);
+            },
+            deleteApprovalStrategy: (strategyId) => {
+              if (!this.groupAdminApi) throw new Error("QQ 群管理接口未配置");
+              return this.groupAdminApi.deleteApprovalStrategy(strategyId);
+            },
+          }, this.config.allowedGroupOpenids, toolMsg, this.config.groupAdminTools, async (question) => {
+            if (!this.formAsk) throw new Error("QQ 确认表单未初始化");
+            const answers = await this.formAsk(toolMsg, question, ["确认执行", "取消"], false, { type: "nonempty" }, 120);
+            return answers.includes("确认执行");
+          }),
         ],
       });
       await loader.reload();
@@ -658,7 +804,7 @@ export class ConversationManager {
   private async contentForPrompt(msg: QqInbound): Promise<{ text: string; images: PromptImage[] }> {
     const restored = this.formAnswerMailbox?.take(sessionKey(msg)) || [];
     const restoredText = restored.length ? `用户此前对未完成表单的回答：${restored.map((item) => item.answers.join("、")).join("；")}` : "";
-    const baseText = [restoredText, msg.content].filter(Boolean).join("\n\n");
+    const baseText = [restoredText, inboundMetadataText(msg), msg.content].filter(Boolean).join("\n\n");
     if (!msg.attachments?.length) return { text: baseText, images: [] };
     if (!this.attachmentReader) return { text: `${baseText}\n\n用户发送了 ${msg.attachments.length} 个附件，但当前会话未配置附件读取。`, images: [] };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -671,7 +817,7 @@ export class ConversationManager {
     } finally { if (timer) clearTimeout(timer); }
   }
 
-  enqueue(msg: QqInbound, run: (text: string, session: AgentSession | null, saved?: string[], images?: PromptImage[]) => Promise<void>, onError: (message: string) => Promise<void>, onSettled?: (ok: boolean) => void): "queued" | "duplicate" | "busy" | "disposed" {
+  enqueue(msg: QqInbound, run: (text: string, session: AgentSession | null, saved?: string[], images?: PromptImage[]) => Promise<void>, onError: (message: string) => Promise<void>, onSettled?: (ok: boolean) => void, onLeaseBlocked?: (firstDeferred: boolean) => void | Promise<void>): "queued" | "duplicate" | "busy" | "disposed" {
     if (this.disposed) return "disposed";
     const key = sessionKey(msg);
     if ((this.pendingByKey.get(key) || 0) >= this.config.maxQueuedMessages) return "busy";
@@ -698,6 +844,11 @@ export class ConversationManager {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (this.stopping.delete(key)) { this.dedupe.markDone(msg); return; }
+        if (message.includes("Session is leased by ") || message.includes("Session is already leased by ")) {
+          const firstDeferred = this.dedupe.deferLeaseBlocked(msg);
+          await onLeaseBlocked?.(firstDeferred);
+          return;
+        }
         if (this.dedupe.hasAnswer(msg)) this.dedupe.markDeliveryFailed(msg, message);
         else this.dedupe.update(msg, "failed");
         await onError(`处理失败：${message}`);
@@ -774,7 +925,7 @@ export class ConversationManager {
     this.disposed = true;
     this.handoffStop?.();
     this.handoffStop = undefined;
-    releaseLeasesForPid(process.pid);
+    releaseLeasesForPid(process.pid, "qq:");
     for (const pending of this.sessions.values()) void pending.then((s) => s.dispose()).catch(() => {});
     for (const timer of this.idleTimers.values()) clearTimeout(timer);
     this.idleTimers.clear();

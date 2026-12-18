@@ -71,13 +71,23 @@ export function brewBin(): string {
   return resolveExecutable("brew", "PI_QQ_BREW", ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]);
 }
 
+function hasTesseractLanguages(dir: string): boolean {
+  return existsSync(join(dir, "chi_sim.traineddata")) && existsSync(join(dir, "eng.traineddata"));
+}
+
 export function tessdataDir(): string {
   if (process.env.PI_QQ_TESSDATA) return process.env.PI_QQ_TESSDATA;
   const project = join(CONFIG_DIR, "tessdata");
-  if (existsSync(project)) return project;
-  const legacy = join(homedir(), ".local", "share", "tessdata");
-  if (existsSync(legacy)) return legacy;
-  return project;
+  const candidates = [
+    project,
+    join(homedir(), ".local", "share", "tessdata"),
+    "/usr/share/tesseract-ocr/5/tessdata",
+    "/usr/share/tesseract-ocr/4/tessdata",
+    "/usr/share/tessdata",
+    "/usr/local/share/tessdata",
+    "/opt/homebrew/share/tessdata",
+  ];
+  return candidates.find(hasTesseractLanguages) || project;
 }
 
 export function runtimePath(): string {

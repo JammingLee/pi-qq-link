@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { BridgeConfig } from "./config.ts";
-import { authorize, authorizeInteraction, parseInbound, parseInteraction, type QqInbound, type QqInteraction } from "./security.ts";
+import { authorize, authorizeInteraction, parseInbound, parseInteraction, parseGroupEvent, type QqInbound, type QqInteraction, type QqGroupEvent } from "./security.ts";
 import type { QqKeyboard } from "./interactions.ts";
 import { MAX_ATTACHMENT_BYTES } from "./attachments.ts";
 import { logEvent } from "./logger.ts";
@@ -13,6 +13,8 @@ import { ApiCircuitBreaker } from "./api-circuit.ts";
 export type ClientEvents = {
   status: [state: "connecting" | "ready" | "disconnected" | "error", detail?: string];
   message: [msg: QqInbound];
+  groupContext: [msg: QqInbound];
+  groupEvent: [event: QqGroupEvent];
   interaction: [interaction: QqInteraction];
   unknownUser: [openid: string, kind: string];
 };
@@ -35,6 +37,7 @@ function replyContextError(code: unknown): boolean {
 
 export class QqClient extends EventEmitter<ClientEvents> {
   private sentMessages = new Map<string, string>();
+  private passiveReplies = new Map<string, number>();
   private uploadJobs = new Map<string, { uploadId: string; blockSize: number; parts: any[]; completed: Set<number> }>();
   private materialCache = new Map<string, { url: string; imageId: string; previewUrl: string; ttl: number }>();
   private limiter = new RateLimiter();
@@ -108,6 +111,95 @@ export class QqClient extends EventEmitter<ClientEvents> {
     return this.token;
   }
 
+  private applyPassiveBudget(msg: QqInbound): QqInbound {
+    if (msg.activeOnly || !msg.messageId || msg.interactionId) return msg;
+    const limit = msg.kind === "group" ? this.config.groupPassiveReplyLimit : 4;
+    const used = this.passiveReplies.get(msg.messageId) || 0;
+    if (used < limit) {
+      this.passiveReplies.set(msg.messageId, used + 1);
+      return msg;
+    }
+    logEvent("message.passive_budget_exceeded", { messageId: msg.messageId, kind: msg.kind, limit });
+    return { ...msg, activeOnly: true, messageId: "", interactionId: undefined, referenceId: undefined };
+  }
+
+  private async getJson<T>(path: string): Promise<T> {
+    const token = await this.getToken();
+    const response = await this.request(`${this.apiBase}${path}`, { headers: { Authorization: `QQBot ${token}` }, signal: AbortSignal.timeout(20_000) });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || (data.code !== undefined && Number(data.code) !== 0) || (data.err_code !== undefined && Number(data.err_code) !== 0)) {
+      const code = data.code ?? data.err_code ?? "none";
+      if (Number(code) === 11253) throw new Error("QQ 应用无该接口访问权限（11253），需平台白名单或额外授权");
+      throw new Error(`QQ API failed (HTTP ${response.status}, code ${code})`);
+    }
+    return data as T;
+  }
+
+  getGroupInfo(groupOpenid: string) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/info`); }
+  getGroupAnnouncements(groupOpenid: string, cursor = "", limit = 10) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/announces?cursor=${encodeURIComponent(cursor)}&limit=${Math.max(1, Math.min(50, limit))}`); }
+  getGroupBotState(groupOpenid: string) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/bot_state`); }
+  getGroupMembers(groupOpenid: string, cursor = "") { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/members?cursor=${encodeURIComponent(cursor)}`); }
+  getGroupMember(groupOpenid: string, memberOpenid: string) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/members/${encodeURIComponent(memberOpenid)}`); }
+
+  private async postJson<T>(path: string, body: unknown): Promise<T> {
+    const token = await this.getToken();
+    const response = await this.request(`${this.apiBase}${path}`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+    });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || (data.code !== undefined && Number(data.code) !== 0) || (data.err_code !== undefined && Number(data.err_code) !== 0)) {
+      const code = data.code ?? data.err_code ?? "none";
+      if (Number(code) === 11253) throw new Error("QQ 应用无该接口访问权限（11253），需平台白名单或额外授权");
+      throw new Error(`QQ API failed (HTTP ${response.status}, code ${code})`);
+    }
+    return data as T;
+  }
+
+  private async patchJson<T>(path: string, body: unknown): Promise<T> {
+    const token = await this.getToken();
+    const response = await this.request(`${this.apiBase}${path}`, {
+      method: "PATCH", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(30_000),
+    });
+    const data: any = await response.json().catch(() => ({}));
+    if (!response.ok || (data.code !== undefined && Number(data.code) !== 0) || (data.err_code !== undefined && Number(data.err_code) !== 0)) {
+      const code = data.code ?? data.err_code ?? "none";
+      if (Number(code) === 11253) throw new Error("QQ 应用无该接口访问权限（11253），需平台白名单或额外授权");
+      throw new Error(`QQ API failed (HTTP ${response.status}, code ${code})`);
+    }
+    return data as T;
+  }
+
+  private async deleteJson<T>(path: string): Promise<T> {
+    const token = await this.getToken();
+    const response = await this.request(`${this.apiBase}${path}`, {
+      method: "DELETE", headers: { Authorization: `QQBot ${token}` }, signal: AbortSignal.timeout(30_000),
+    });
+    const text = await response.text().catch(() => "");
+    const data: any = text ? JSON.parse(text) : {};
+    if (!response.ok || (data.code !== undefined && Number(data.code) !== 0) || (data.err_code !== undefined && Number(data.err_code) !== 0)) {
+      const code = data.code ?? data.err_code ?? "none";
+      if (Number(code) === 11253) throw new Error("QQ 应用无该接口访问权限（11253），需平台白名单或额外授权");
+      throw new Error(`QQ API failed (HTTP ${response.status}, code ${code})`);
+    }
+    return data as T;
+  }
+
+  removeGroupMembers(groupOpenid: string, memberOpenids: string[]) { return this.postJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/batch_remove_members`, { member_openids: memberOpenids }); }
+  getGroupBlacklist(groupOpenid: string, cursor = "", limit = 20) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/member_blacklist?cursor=${encodeURIComponent(cursor)}&limit=${Math.max(1, Math.min(100, limit))}`); }
+  modifyGroupBlacklist(groupOpenid: string, op: "add" | "del", memberOpenids: string[]) { return this.postJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/member_blacklist`, { op, member_openids: memberOpenids }); }
+  getGroupMuteState(groupOpenid: string) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`); }
+  setGroupMemberMute(groupOpenid: string, members: Array<{ op: "add" | "update" | "del"; member_openid: string; mute_expire_at?: string }>) { return this.postJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/restrict_chat_setting`, { members }); }
+  getGroupJoinRequests(groupOpenid: string, cursor = "", limit = 20) { return this.getJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/join_request_list?cursor=${encodeURIComponent(cursor)}&limit=${Math.max(1, Math.min(50, limit))}`); }
+  approveGroupJoinRequest(groupOpenid: string, memberOpenid: string, body: { op: "approve" | "decline"; join_request_id?: string; reject_reason?: string; add_to_member_blacklist?: boolean }) { return this.postJson<any>(`/v2/groups/${encodeURIComponent(groupOpenid)}/approval_join_request/${encodeURIComponent(memberOpenid)}`, body); }
+  listJoinApprovalStrategies(cursor = "", limit = 20) { return this.getJson<any>(`/v2/groups/join_approval_strategy?cursor=${encodeURIComponent(cursor)}&limit=${Math.max(1, Math.min(50, limit))}`); }
+  createJoinApprovalStrategy(body: { group_openids: string[]; is_enable?: string; expire_at?: string; remark?: string }) { return this.postJson<any>("/v2/groups/join_approval_strategy", body); }
+  updateJoinApprovalStrategy(strategyId: string, body: { is_enable?: string; expire_at?: string; remark?: string; group_action?: { op: "add" | "del"; group_openids: string[] } }) { return this.patchJson<any>(`/v2/groups/join_approval_strategy/${encodeURIComponent(strategyId)}`, body); }
+  executeJoinApprovalStrategy(strategyId: string) { return this.postJson<any>(`/v2/groups/join_approval_strategy/${encodeURIComponent(strategyId)}/execute`, {}); }
+  modifyJoinApprovalWhitelist(strategyId: string, op: "add" | "del", whitelistUsers: string[]) { return this.postJson<any>(`/v2/groups/join_approval_strategy/${encodeURIComponent(strategyId)}/whitelist_users`, { op, whitelist_users: whitelistUsers }); }
+  deleteJoinApprovalStrategy(strategyId: string) { return this.deleteJson<any>(`/v2/groups/join_approval_strategy/${encodeURIComponent(strategyId)}`); }
+
   async start() {
     if (!this.stopped) return;
     this.stopped = false;
@@ -166,6 +258,10 @@ export class QqClient extends EventEmitter<ClientEvents> {
         cleanup();
         const reason = event.reason ? `: ${event.reason.slice(0, 200)}` : "";
         logEvent("connection.closed", { code: event.code, reason: event.reason || "" });
+        if (event.code === 4009) {
+          this.sessionId = "";
+          this.lastSeq = 0;
+        }
         finish(new Error(`QQ WebSocket closed (${event.code})${reason}`));
       });
     });
@@ -191,12 +287,12 @@ export class QqClient extends EventEmitter<ClientEvents> {
       this.socket?.send(JSON.stringify(resume ? { op: 6, d: {
         token: `QQBot ${token}`, session_id: this.sessionId, seq: this.lastSeq,
       } } : { op: 2, d: {
-        token: `QQBot ${token}`, intents: (1 << 25) | (1 << 26), shard: [0, 1], properties: { $os: process.platform, $browser: "pi-qq-link", $device: "pi" },
+        token: `QQBot ${token}`, intents: (1 << 25) | (1 << 26) | (this.config.groupMemberEvents ? 1 << 24 : 0), shard: [0, 1], properties: { $os: process.platform, $browser: "pi-qq-link", $device: "pi" },
       } }));
     } else if (data.op === 11) {
       this.lastHeartbeatAck = Date.now();
-    } else if (data.op === 0 && data.t === "READY") {
-      this.sessionId = String(data.d?.session_id || "");
+    } else if (data.op === 0 && (data.t === "READY" || data.t === "RESUMED")) {
+      this.sessionId = String(data.d?.session_id || this.sessionId);
       this.attempt = 0;
       this.setStatus("ready");
       logEvent("connection.ready", { sessionId: this.sessionId });
@@ -212,11 +308,19 @@ export class QqClient extends EventEmitter<ClientEvents> {
         logEvent("interaction.ignored", { reason: "unsupported_or_malformed", id: String(data.id || data.d?.id || ""), type: Number(data.d?.type || 0), scene: String(data.d?.scene || "") });
       }
     } else if (data.op === 0 && data.t) {
+      const groupEvent = parseGroupEvent(data.t, data.d);
+      if (groupEvent) {
+        logEvent("group.event", { type: groupEvent.type, groupOpenid: groupEvent.groupOpenid });
+        if (this.config.allowedGroupOpenids.includes(groupEvent.groupOpenid)) this.emit("groupEvent", groupEvent);
+        return;
+      }
       const msg = parseInbound(data.t, data.d, data.id || "");
       if (msg) {
+        if (msg.kind === "group" && this.config.groupContextEnabled && this.config.allowedGroupOpenids.includes(msg.conversationOpenid)) this.emit("groupContext", msg);
         const reason = authorize(msg, this.config);
-        if (reason === "user_not_allowed") this.emit("unknownUser", msg.authorOpenid, msg.kind);
-        else if (reason === "group_not_allowed") this.emit("unknownUser", msg.conversationOpenid, "group");
+        if (reason === "user_not_allowed") {
+          if (!(msg.kind === "group" && this.config.groupContextEnabled)) this.emit("unknownUser", msg.authorOpenid, msg.kind);
+        } else if (reason === "group_not_allowed") this.emit("unknownUser", msg.conversationOpenid, "group");
         else if (!reason) this.emit("message", msg);
       }
     } else if (data.op === 9) {
@@ -266,7 +370,8 @@ export class QqClient extends EventEmitter<ClientEvents> {
     throw new Error("QQ stream final retry exhausted");
   }
 
-  async reply(msg: QqInbound, text: string, seq: number, keyboard?: QqKeyboard, markdown = false): Promise<void> {
+  async reply(msg: QqInbound, text: string, seq: number, keyboard?: QqKeyboard, markdown = false): Promise<string | undefined> {
+    msg = this.applyPassiveBudget(msg);
     const token = await this.getToken();
     const base = msg.kind === "group" ? `/v2/groups/${encodeURIComponent(msg.conversationOpenid)}/messages` : `/v2/users/${encodeURIComponent(msg.conversationOpenid)}/messages`;
     const source = replySource(msg, seq);
@@ -294,7 +399,10 @@ export class QqClient extends EventEmitter<ClientEvents> {
       throw new Error(`QQ reply failed (HTTP ${response.status}, code ${data.err_code ?? "none"})`);
     }
     if (data.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(data.id));
+    return data.id ? String(data.id) : undefined;
   }
+
+  wasSent(msg: QqInbound, messageId: string) { return this.sentMessages.get(`${msg.kind}:${msg.conversationOpenid}`) === messageId; }
 
   async recall(msg: QqInbound, messageId?: string): Promise<string> {
     const id = messageId || this.sentMessages.get(`${msg.kind}:${msg.conversationOpenid}`);
@@ -369,7 +477,8 @@ export class QqClient extends EventEmitter<ClientEvents> {
     return result;
   }
 
-  async sendMedia(msg: QqInbound, filePath: string, fileType: 1 | 2 | 3 | 4, seq: number): Promise<void> {
+  async sendMedia(msg: QqInbound, filePath: string, fileType: 1 | 2 | 3 | 4, seq: number): Promise<string | undefined> {
+    msg = this.applyPassiveBudget(msg);
     const info = await stat(filePath);
     if (!info.isFile()) throw new Error("发送路径不是文件");
     if (info.size > 200 * 1024 * 1024) throw new Error("文件超过 200 MB 硬限制");
@@ -409,6 +518,37 @@ export class QqClient extends EventEmitter<ClientEvents> {
       throw new Error(`QQ 媒体消息发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"})`);
     }
     if (result.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(result.id));
+    return result.id ? String(result.id) : undefined;
+  }
+
+  async sendMediaFromUrl(msg: QqInbound, url: string, fileType: 1 | 2 | 3 | 4, seq: number): Promise<string | undefined> {
+    msg = this.applyPassiveBudget(msg);
+    const target = new URL(url);
+    if (target.protocol !== "https:") throw new Error("媒体 URL 必须使用 HTTPS");
+    const token = await this.getToken();
+    const scope = msg.kind === "group" ? `groups/${encodeURIComponent(msg.conversationOpenid)}` : `users/${encodeURIComponent(msg.conversationOpenid)}`;
+    const upload = await this.request(`${this.apiBase}/v2/${scope}/files`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ url, file_type: fileType, srv_send_msg: false }), signal: AbortSignal.timeout(60_000),
+    });
+    const uploaded: any = await upload.json().catch(() => ({}));
+    if (!upload.ok || !uploaded.file_info || (uploaded.code !== undefined && Number(uploaded.code) !== 0)) throw new Error(`QQ URL 媒体上传失败（HTTP ${upload.status}，code ${uploaded.code ?? "none"}）`);
+    const source = replySource(msg, seq);
+    let response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
+      method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ msg_type: 7, media: { file_info: uploaded.file_info }, ...source }), signal: AbortSignal.timeout(20_000),
+    });
+    let result: any = await response.json().catch(() => ({}));
+    if ((!response.ok || Number(result.err_code ?? 0) !== 0) && Object.keys(source).length && replyContextError(result.err_code)) {
+      response = await this.request(`${this.apiBase}/v2/${scope}/messages`, {
+        method: "POST", headers: { Authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ msg_type: 7, media: { file_info: uploaded.file_info } }), signal: AbortSignal.timeout(20_000),
+      });
+      result = await response.json().catch(() => ({}));
+    }
+    if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) throw new Error(`QQ URL 媒体发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"}）`);
+    if (result.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(result.id));
+    return result.id ? String(result.id) : undefined;
   }
 
   private async uploadChunked(token: string, scope: string, filePath: string, fileType: 1 | 2 | 3 | 4, data: Buffer): Promise<string> {
@@ -462,7 +602,8 @@ export class QqClient extends EventEmitter<ClientEvents> {
     return String(merged.file_info);
   }
 
-  async sendTuwenCard(msg: QqInbound, card: { title: string; description: string; url: string; picUrl: string }, seq: number): Promise<void> {
+  async sendTuwenCard(msg: QqInbound, card: { title: string; description: string; url: string; picUrl: string }, seq: number): Promise<string | undefined> {
+    msg = this.applyPassiveBudget(msg);
     const title = card.title.trim();
     const description = card.description.trim();
     if (!title || title.length > 50) throw new Error("图文卡片标题必须为 1-50 个字符");
@@ -491,9 +632,10 @@ export class QqClient extends EventEmitter<ClientEvents> {
     if (!response.ok || (result.err_code !== undefined && Number(result.err_code) !== 0)) throw new Error(`QQ 图文卡片发送失败（HTTP ${response.status}，code ${result.err_code ?? "none"})`);
     if (result.id) this.sentMessages.set(`${msg.kind}:${msg.conversationOpenid}`, String(result.id));
     logEvent("message.card_sent", { messageId: msg.messageId, kind: msg.kind, title });
+    return result.id ? String(result.id) : undefined;
   }
 
-  async sendFile(msg: QqInbound, filePath: string, seq: number): Promise<void> {
+  async sendFile(msg: QqInbound, filePath: string, seq: number): Promise<string | undefined> {
     return this.sendMedia(msg, filePath, 4, seq);
   }
 

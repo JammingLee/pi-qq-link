@@ -1,0 +1,66 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag, for example v1.5.6"
+        required: true
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: adapter
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: adapter
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/checkout@v4
+        with:
+          repository: JammingLee/pi-bridge-core
+          path: pi-bridge-core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.19.0
+          registry-url: https://registry.npmjs.org
+          cache: npm
+          cache-dependency-path: |
+            adapter/package-lock.json
+            pi-bridge-core/package-lock.json
+      - run: npm ci --ignore-scripts
+        working-directory: pi-bridge-core
+      - run: npm run build
+        working-directory: pi-bridge-core
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - run: npm run test:e2e -- --ci
+      - run: node scripts/check-sensitive.mjs
+      - run: node scripts/check-package.mjs
+      - run: node scripts/check-release-docs.mjs
+      - name: Verify tag matches package version
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          PACKAGE_VERSION="$(node -p "require('./package.json').version")"
+          test "$VERSION" = "$PACKAGE_VERSION"
+      - name: Generate release notes
+        run: node scripts/release-notes.mjs > release-notes.md
+      - name: Publish npm package
+        run: npm publish --provenance --access public
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "pi-qq-link ${TAG#v}" --notes-file release-notes.md

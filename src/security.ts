@@ -1,6 +1,16 @@
 import type { BridgeConfig } from "./config.ts";
 
-export type QqAttachment = { url: string; filename: string; contentType: string; size: number };
+export type QqAttachment = {
+  id?: string;
+  url: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  voiceWavUrl?: string;
+  asrReferText?: string;
+};
+
+export type QqMention = { openid: string; name?: string; isYou: boolean; scope?: string };
 
 export type QqInbound = {
   kind: "group" | "c2c";
@@ -16,47 +26,108 @@ export type QqInbound = {
   interactionId?: string;
   /** Scheduled reminders use a synthetic messageId for dedupe, never as a QQ passive reply id. */
   activeOnly?: boolean;
+  mentioned?: boolean;
+  authorRole?: string;
+  authorName?: string;
+  mentions?: QqMention[];
+  ark?: { type?: string; name?: string; prompt?: string; fields?: Record<string, unknown> };
   attachments: QqAttachment[];
 };
 
+const GROUP_EVENT_TYPES = new Set([
+  "GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT", "GROUP_MSG_RECEIVE", "GROUP_MSG_REJECT",
+  "GROUP_BOT_PROACTIVE_MSG_CHANGE", "GROUP_BOT_RECV_SCOPE_CHANGE", "GROUP_BOT_PERMISSION_CHANGE",
+  "GROUP_MEMBER_ADD", "GROUP_MEMBER_REMOVE", "GROUP_MEMBER_ROLE_CHANGE", "GROUP_JOIN_REQUEST",
+]);
+
+export type QqGroupEvent = { type: string; groupOpenid: string; timestamp: string; data: Record<string, any> };
+
+export function parseGroupEvent(t: string, d: any): QqGroupEvent | null {
+  if (!GROUP_EVENT_TYPES.has(t) || !d?.group_openid) return null;
+  return { type: t, groupOpenid: String(d.group_openid), timestamp: String(d.timestamp || ""), data: d };
+}
+
+function parseArk(node: any): QqInbound["ark"] {
+  const raw = node?.ark_data;
+  if (!raw || typeof raw !== "object") return undefined;
+  return {
+    type: raw.ark_type ? String(raw.ark_type) : undefined,
+    name: raw.ark_name ? String(raw.ark_name) : undefined,
+    prompt: raw.prompt ? String(raw.prompt) : undefined,
+    fields: raw.fields && typeof raw.fields === "object" ? raw.fields : undefined,
+  };
+}
+
 export function parseInbound(t: string, d: any, envelopeId: string): QqInbound | null {
-  if (t !== "GROUP_AT_MESSAGE_CREATE" && t !== "C2C_MESSAGE_CREATE") return null;
+  if (t !== "GROUP_AT_MESSAGE_CREATE" && t !== "GROUP_MESSAGE_CREATE" && t !== "C2C_MESSAGE_CREATE") return null;
   if (!d?.id || d.author?.bot === true) return null;
-  const group = t === "GROUP_AT_MESSAGE_CREATE";
+  const group = t !== "C2C_MESSAGE_CREATE";
   const conversationOpenid = group ? d.group_openid : (d.author?.user_openid || d.author?.id);
   const authorOpenid = d.author?.member_openid || d.author?.user_openid || d.author?.id;
   if (!conversationOpenid || !authorOpenid) return null;
   const texts: string[] = [];
   const attachments: QqAttachment[] = [];
   const seen = new Set<string>();
+  let ark = parseArk(d);
   const visit = (node: any, depth: number) => {
     if (!node || depth > 5) return;
     if (typeof node.content === "string" && node.content.trim()) texts.push(node.content.trim());
+    ark ||= parseArk(node);
     for (const item of Array.isArray(node.attachments) ? node.attachments : []) {
-      if (typeof item?.url !== "string" || !item.url || seen.has(item.url)) continue;
-      seen.add(item.url);
-      attachments.push({ url: item.url, filename: String(item.filename || "attachment"), contentType: String(item.content_type || item.contentType || "application/octet-stream"), size: Number(item.size || 0) });
+      const url = typeof item?.url === "string" ? item.url : "";
+      if (!url || seen.has(url)) continue;
+      seen.add(url);
+      attachments.push({
+        url,
+        filename: String(item.filename || "attachment"),
+        contentType: String(item.content_type || item.contentType || "application/octet-stream"),
+        size: Number(item.size || 0),
+        voiceWavUrl: item.voice_wav_url ? String(item.voice_wav_url) : undefined,
+        asrReferText: item.asr_refer_text ? String(item.asr_refer_text) : undefined,
+      });
     }
     for (const child of Array.isArray(node.msg_elements) ? node.msg_elements : []) visit(child, depth + 1);
   };
   visit(d, 0);
   const content = texts.join("\n").trim();
-  if (!content && !attachments.length) return null;
+  if (!content && !attachments.length && !ark) return null;
   const messageSeq = String(d.message_scene?.ext?.find((v: string) => v.startsWith("msg_idx="))?.slice(8) || "");
   const referenceId = String(d.message_scene?.ext?.find((v: string) => v.startsWith("ref_msg_idx="))?.slice(12) || "") || (Number(d.message_type) === 103 ? messageSeq : "") || undefined;
+  const mentions: QqMention[] = (Array.isArray(d.mentions) ? d.mentions : []).map((item: any) => ({
+    openid: String(item.member_openid || item.id || ""),
+    name: item.member_nickname || item.username ? String(item.member_nickname || item.username) : undefined,
+    isYou: item.is_you === true,
+    scope: item.scope ? String(item.scope) : undefined,
+  })).filter((item: QqMention) => item.openid);
+  attachments.slice(0, 3).forEach((attachment, index) => { attachment.id = `${d.id}:${index}`; });
   return {
     kind: group ? "group" : "c2c", eventId: String(envelopeId || d.id),
     messageId: String(d.id), authorOpenid: String(authorOpenid), conversationOpenid: String(conversationOpenid),
     content, timestamp: String(d.timestamp || ""), messageType: Number(d.message_type ?? 0),
     messageSeq, referenceId, attachments: attachments.slice(0, 3),
+    mentioned: group ? (t === "GROUP_AT_MESSAGE_CREATE" || mentions.some((item) => item.isYou)) : true,
+    authorRole: d.author?.member_role ? String(d.author.member_role) : undefined,
+    authorName: d.author?.member_nickname || d.author?.username ? String(d.author.member_nickname || d.author.username) : undefined,
+    mentions, ark,
   };
+}
+
+export function inboundMetadataText(msg: QqInbound): string {
+  const lines: string[] = [];
+  if (msg.authorName || msg.authorRole) lines.push(`发送者：${msg.authorName || msg.authorOpenid}${msg.authorRole ? `（角色=${msg.authorRole}）` : ""}`);
+  if (msg.mentions?.length) lines.push(`提及：${msg.mentions.map((item) => `${item.name || item.openid}${item.isYou ? "（机器人）" : ""}${item.scope === "all" ? "（全体）" : ""}`).join("、")}`);
+  if (msg.ark) {
+    const fields = msg.ark.fields ? JSON.stringify(msg.ark.fields).slice(0, 2000) : "";
+    lines.push(`结构化卡片：${msg.ark.name || msg.ark.type || "未知类型"}${msg.ark.prompt ? `；提示=${msg.ark.prompt}` : ""}${fields ? `；字段=${fields}` : ""}`);
+  }
+  return lines.join("\n");
 }
 
 export function authorize(msg: QqInbound, config: BridgeConfig): string | null {
   if (!config.allowedUserOpenids.includes(msg.authorOpenid)) return "user_not_allowed";
   if (msg.kind === "group" && !config.allowedGroupOpenids.includes(msg.conversationOpenid)) return "group_not_allowed";
-  if (!msg.content && !msg.attachments?.length) return "empty_message";
-  if (msg.messageType !== 0 && msg.messageType !== 103 && !msg.attachments?.length) return "unsupported_message_type";
+  if (!msg.content && !msg.attachments?.length && !msg.ark) return "empty_message";
+  if (msg.messageType !== 0 && msg.messageType !== 3 && msg.messageType !== 101 && msg.messageType !== 102 && msg.messageType !== 103 && !msg.attachments?.length) return "unsupported_message_type";
   return null;
 }
 

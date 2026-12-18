@@ -3,6 +3,9 @@ export type RateLimitPolicy = { key: string; requestsPerSecond: number };
 export function rateLimitPolicy(url: string, body?: unknown): RateLimitPolicy {
   const target = String(url);
   if (target.includes("getAppAccessToken")) return { key: "auth", requestsPerSecond: 2 };
+  if (target.includes("/bot_state") || target.includes("/members") || target.includes("restrict_chat_setting") || target.includes("join_request_list") || target.includes("member_blacklist") || target.includes("batch_remove_members") || target.includes("approval_join_request") || target.includes("join_approval_strategy")) return { key: `group-admin:${target}`, requestsPerSecond: 0.5 };
+  if (target.includes("/info") || target.includes("/announces")) return { key: `group-read:${target}`, requestsPerSecond: 30 };
+  if (/\/v2\/(?:groups|users)\/[^/]+\/messages\/[^/]+$/.test(target)) return { key: `recall:${target}`, requestsPerSecond: 10 };
   if (target.includes("stream_messages")) {
     const scope = target.match(/\/users\/([^/]+)\//)?.[1] || "unknown";
     return { key: `stream:${scope}`, requestsPerSecond: 40 };
@@ -17,7 +20,7 @@ export function rateLimitPolicy(url: string, body?: unknown): RateLimitPolicy {
     const id = scope[2];
     const payload = body && typeof body === "object" ? body as Record<string, unknown> : {};
     const passive = Boolean(payload.msg_id || payload.event_id);
-    if (!passive) return { key: `active:${kind}:${id}`, requestsPerSecond: kind === "groups" ? 0.8 : 0.3 };
+    if (!passive) return { key: `active:${kind}:${id}`, requestsPerSecond: kind === "groups" ? 1 / 3 : 0.3 };
     return { key: `passive:${kind}:${id}`, requestsPerSecond: 20 };
   }
   return { key: "default", requestsPerSecond: 50 };

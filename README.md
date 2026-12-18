@@ -1,12 +1,17 @@
 # Pi QQ Link
 
-> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.5.4`。
+> GitHub 仓库与 npm 包统一使用 `pi-qq-link`。当前版本：`1.5.6`。
 
 让本机 [Pi](https://pi.dev) 通过 **QQ 群聊（@机器人）和单聊** 收发消息的本地桥接。QQ 连接运行在独立后台守护进程中，不需要保持 Pi 终端打开。
 
 ## 功能
 
-- 官方 Access Token + WebSocket，支持群 @ 消息、C2C 单聊、引用消息和按钮交互。
+- 官方 Access Token + WebSocket，支持群 @ 消息、群全量消息、C2C 单聊、引用消息和按钮交互。
+- 群全量模式可仅 @ 回复并保存最近群上下文，也可切换为全量回复；支持读取未 @ 的群文件。
+- 群机器人加入/退出、主动消息开关、接收范围、管理员权限和成员角色事件记录；群成员事件可选订阅。
+- 群附件首次读取后缓存到 NAS，支持 TTL 和容量上限，避免 QQ 文件 URL 过期后重复读取失败。
+- 官方群管理 API 覆盖群信息、公告、机器人状态、成员查询、撤回成员消息、移除成员、黑名单、禁言、入群申请与自动审批策略；破坏性操作会通过 QQ 发起用户二次确认。
+- 按官方限制执行主动消息、被动回复次数、撤回和群管理接口频控。
 - 原生引用回复、QQ 素材管理、图文卡片、Markdown 图片校验、@用户和受控 @全体成员。
 - 按钮、快捷菜单、消息反馈、清空会话等互动事件。
 - 按钮凭证跨重启保留；按钮异常时可回复选项文字或编号。
@@ -15,7 +20,7 @@
 - 每个“场景 + 会话 + 用户”独立持久化 Pi 会话，支持去重、排队、崩溃续发和空闲释放。
 - Markdown 回复、输入中状态、长任务进度提示和完整分段回复；默认非流式，可用 `/stream on` 手动开启官方流式。
 - 流式回复等待首个真实内容后再开始，分片按至少 120 字符/600ms 合并；结束片瞬态失败会重试一次。
-- 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析。
+- 图片视觉输入、中文 OCR、语音识别、视频转写与多帧分析；无文字层 PDF 自动转为页面视觉输入。
 - 图片、视频、语音、文件发送，支持最大 200 MB 分片上传。
 - Edge TTS 语音回复。
 - 一次性、每日、每周、每月和自定义周期任务，支持暂停、恢复、截止和错过策略。
@@ -26,6 +31,9 @@
 - 统一任务状态、进度消息串行发送、超时前预警和 `/new` 自动停止当前生成。
 - 任务/表单/互动状态持久化，WebSocket 心跳与 READY 超时检测，任务无进展看门狗和子进程树清理，QQ 远端默认禁用子代理工具。
 - 会话工具始终使用当前消息上下文；被动回复 ID 失效时自动兜底为主动消息。
+- 私聊中可用 `qq_send_group` 主动把文本、总结或报告发送到白名单 QQ 群；`qq_send_group_file`、`qq_send_group_media`、`qq_send_group_card` 支持文件、图片/音视频和图文卡片。单群默认选择，多群必须指定 `groupOpenid`。
+- 官方群信息、公告、机器人群内状态、成员列表/成员信息只读工具；群管理工具支持撤回成员消息、移除成员、黑名单、禁言和入群审批，默认关闭并要求二次确认。
+- 支持 HTTPS URL 富媒体上传；被动回复达到官方次数上限后自动降级为主动消息。
 - 全 API 熔断、Token/费用统计、安全审计和真机回归矩阵。
 - 内容感知排版：auto/mobile/desktop/text/markdown，可通过 `/layout` 切换；单聊默认 Markdown，群聊默认 desktop。
 
@@ -91,7 +99,9 @@ node scripts/install.mjs setup
 3. 订阅 `GROUP_AND_C2C_EVENT (1 << 25)`。
 4. 按钮交互订阅 `INTERACTION_CREATE`，桥接会自动请求 `INTERACTION (1 << 26)` intent。
 5. 群主动消息需要在群机器人资料卡中打开“机器人主动在群聊内发言”。
-6. 把授权用户和群 OpenID 写入白名单。
+6. 如需接收未 @ 的群消息，群主需把“机器人可获取的群聊消息范围”设为“获取群内全部消息”；桥接默认仍只回复 @ 消息，并保存群上下文。
+7. 群成员事件 intent 可能需额外权限，默认不订阅；确认获权后再设置 `groupMemberEvents=true`。
+8. 把授权用户和群 OpenID 写入白名单。
 
 未授权消息不会交给模型；本地 Pi 会显示 OpenID 和授权命令。
 
@@ -145,6 +155,15 @@ Linux 用户服务随用户登录启动；无人值守服务器可额外执行 `
   "quoteReplies": false,
   "verifyMarkdownImages": true,
   "allowMentionAll": false,
+  "groupReplyMode": "mention",
+  "groupContextEnabled": false,
+  "groupContextLimit": 30,
+  "groupMemberEvents": false,
+  "groupAdminTools": false,
+  "groupPassiveReplyLimit": 5,
+  "groupAttachmentCacheEnabled": true,
+  "groupAttachmentCacheTtlSec": 86400,
+  "groupAttachmentCacheMaxMb": 512,
   "scenes": {
     "c2c": {
       "streamReplies": false,
@@ -211,7 +230,8 @@ export QQ_ALLOWED_GROUP_OPENIDS='["group_openid1"]'
 | `/remind` | 查看定时任务 |
 | `/remind <时间> <内容>` | 创建提醒 |
 | `/remind pause\|resume\|cancel <编号>` | 暂停、恢复或取消任务 |
-| `/recall [消息ID]` | 撤回机器人消息 |
+| `/group` | 查看群状态、基本信息、公告或成员列表 |
+| `/recall [消息ID]` | 撤回机器人消息；群管理中撤回成员消息需 `/recall confirm <消息ID>` 且已开启管理工具 |
 | `/config` | 查看或修改运行时配置，仅私聊 |
 | `/commands` | 查看完整命令 |
 | `/skills` | 查看继承的共享技能 |

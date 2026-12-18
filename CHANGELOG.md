@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.5.6] - 2026-12-18
+
+- Added `qq_send_group` so authorized private-chat users can proactively send Markdown text, summaries and reports to whitelisted QQ groups. A sole allowed group is selected automatically; multiple groups require an explicit `groupOpenid`.
+- Added `qq_send_group_file`, `qq_send_group_media`, `qq_send_group_url_media` and `qq_send_group_card`, reusing the existing QQ send engines for private-chat-to-group delivery.
+- Added official full-group message mode, recent group context, group lifecycle/permission events, group info/announcement/bot-state/member tools, URL media upload, passive reply budgets and group administration.
+- Completed the official group admin surface with join-approval strategy list/create/update/execute/whitelist/delete APIs and QQ-bound user confirmation for destructive actions.
+- Added a persistent group attachment cache with TTL and capacity limits, plus OCR plain-text fallback and image-only PDF page-vision fallback.
+- Aligned active group message, recall and group-admin rate limits with official limits; added OCR tessdata fallback and official voice ASR/WAV metadata handling.
+- Treat RESUMED as ready and perform a fresh identify after gateway session expiry.
+- Persist lease-blocked messages for retry and retain other adapters/TUI leases during QQ cleanup.
+- Restore regression tests and CI, including the shared core checkout.
+
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),

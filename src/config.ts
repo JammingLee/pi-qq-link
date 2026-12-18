@@ -29,6 +29,15 @@ export type BridgeConfig = {
   quoteReplies: boolean;
   verifyMarkdownImages: boolean;
   allowMentionAll: boolean;
+  groupReplyMode: "mention" | "all";
+  groupContextEnabled: boolean;
+  groupContextLimit: number;
+  groupMemberEvents: boolean;
+  groupAdminTools: boolean;
+  groupPassiveReplyLimit: number;
+  groupAttachmentCacheEnabled: boolean;
+  groupAttachmentCacheTtlSec: number;
+  groupAttachmentCacheMaxMb: number;
   scenes: Record<"c2c" | "group", SceneSettings>;
 };
 
@@ -36,6 +45,9 @@ export const CONFIG_DIR = process.env.PI_QQ_CONFIG_DIR || join(homedir(), ".pi",
 export const CONFIG_PATH = join(CONFIG_DIR, "config.json");
 export const STATE_PATH = join(CONFIG_DIR, "state.json");
 export const RUNTIME_PATH = join(CONFIG_DIR, "runtime.json");
+export const GROUP_CONTEXT_PATH = join(CONFIG_DIR, "group-context.json");
+export const GROUP_STATE_PATH = join(CONFIG_DIR, "group-state.json");
+export const GROUP_ATTACHMENT_CACHE_DIR = join(CONFIG_DIR, "group-attachment-cache");
 export const DEFAULT_WORKSPACE = process.env.PI_QQ_WORKSPACE || join(homedir(), "pi-qq-workspace");
 export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
 
@@ -43,6 +55,8 @@ const defaults: BridgeConfig = {
   appId: "", appSecret: "", sandbox: true, autoStart: true,
   allowedUserOpenids: [], allowedGroupOpenids: [], allowedTools: READ_ONLY_TOOLS,
   workspace: DEFAULT_WORKSPACE, promptTimeoutSec: 300, watchdogSec: 120, progressNotifySec: 60, maxQueuedMessages: 5, maxReplyChunks: 3, replyFormat: "markdown", replyLayout: "auto", streamReplies: false, quickActions: false, userTools: {}, groupTools: {}, denyTools: [], dangerousConfirm: true, quoteReplies: false, verifyMarkdownImages: true, allowMentionAll: false,
+  groupReplyMode: "mention", groupContextEnabled: false, groupContextLimit: 30, groupMemberEvents: false, groupAdminTools: false, groupPassiveReplyLimit: 5,
+  groupAttachmentCacheEnabled: true, groupAttachmentCacheTtlSec: 86400, groupAttachmentCacheMaxMb: 512,
   scenes: {
     c2c: { streamReplies: false, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
     group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
@@ -134,6 +148,15 @@ export function loadConfig(): BridgeConfig | null {
     quoteReplies: disk.quoteReplies === true,
     verifyMarkdownImages: disk.verifyMarkdownImages !== false,
     allowMentionAll: disk.allowMentionAll === true,
+    groupReplyMode: disk.groupReplyMode === "all" ? "all" : "mention",
+    groupContextEnabled: disk.groupContextEnabled === true,
+    groupContextLimit: num(disk.groupContextLimit, 30, 1, 200),
+    groupMemberEvents: disk.groupMemberEvents === true,
+    groupAdminTools: disk.groupAdminTools === true,
+    groupPassiveReplyLimit: num(disk.groupPassiveReplyLimit, 5, 1, 50),
+    groupAttachmentCacheEnabled: disk.groupAttachmentCacheEnabled !== false,
+    groupAttachmentCacheTtlSec: num(disk.groupAttachmentCacheTtlSec, 86400, 60, 604800),
+    groupAttachmentCacheMaxMb: num(disk.groupAttachmentCacheMaxMb, 512, 16, 4096),
     scenes: {
       c2c: { streamReplies: false, replyLayout: "markdown", progressNotifySec: 60, maxReplyChunks: 3, quickActions: false },
       group: { streamReplies: false, replyLayout: "desktop", progressNotifySec: 60, maxReplyChunks: 2, quickActions: false },
@@ -172,6 +195,15 @@ export function loadConfig(): BridgeConfig | null {
   if (runtime.quoteReplies !== undefined) config.quoteReplies = runtime.quoteReplies !== false;
   if (runtime.verifyMarkdownImages !== undefined) config.verifyMarkdownImages = runtime.verifyMarkdownImages !== false;
   if (runtime.allowMentionAll !== undefined) config.allowMentionAll = runtime.allowMentionAll !== false;
+  if (runtime.groupReplyMode !== undefined) config.groupReplyMode = runtime.groupReplyMode === "all" ? "all" : "mention";
+  if (runtime.groupContextEnabled !== undefined) config.groupContextEnabled = runtime.groupContextEnabled !== false;
+  if (runtime.groupContextLimit !== undefined) config.groupContextLimit = num(runtime.groupContextLimit, 30, 1, 200);
+  if (runtime.groupMemberEvents !== undefined) config.groupMemberEvents = runtime.groupMemberEvents !== false;
+  if (runtime.groupAdminTools !== undefined) config.groupAdminTools = runtime.groupAdminTools !== false;
+  if (runtime.groupPassiveReplyLimit !== undefined) config.groupPassiveReplyLimit = num(runtime.groupPassiveReplyLimit, 5, 1, 50);
+  if (runtime.groupAttachmentCacheEnabled !== undefined) config.groupAttachmentCacheEnabled = runtime.groupAttachmentCacheEnabled !== false;
+  if (runtime.groupAttachmentCacheTtlSec !== undefined) config.groupAttachmentCacheTtlSec = num(runtime.groupAttachmentCacheTtlSec, 86400, 60, 604800);
+  if (runtime.groupAttachmentCacheMaxMb !== undefined) config.groupAttachmentCacheMaxMb = num(runtime.groupAttachmentCacheMaxMb, 512, 16, 4096);
   if (runtime.scenes) {
     config.scenes = {
       c2c: sceneSettings(runtime.scenes.c2c, config.scenes.c2c),

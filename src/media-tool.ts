@@ -13,7 +13,7 @@ function inside(base: string, target: string) {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
-function mediaType(path: string, explicit?: string): 1 | 2 | 3 {
+export function detectMediaType(path: string, explicit?: string): 1 | 2 | 3 {
   if (explicit === "image" || explicit === "video" || explicit === "voice") return explicit === "image" ? 1 : explicit === "video" ? 2 : 3;
   const ext = extname(path).toLowerCase();
   if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"].includes(ext)) return 1;
@@ -33,6 +33,7 @@ export function createQqMediaToolExtension(
   send: (msg: QqInbound, path: string, type: 1 | 2 | 3) => Promise<void>,
   msg: QqInbound,
   uploadImage?: (path: string) => Promise<string>,
+  sendUrl?: (msg: QqInbound, url: string, type: 1 | 2 | 3) => Promise<void>,
 ): ExtensionFactory {
   return (pi) => {
     pi.registerTool({
@@ -57,7 +58,7 @@ export function createQqMediaToolExtension(
         const info = await stat(target);
         if (!info.isFile()) throw new Error("路径不是文件");
         if (info.size > 200 * 1024 * 1024) throw new Error("媒体超过 200 MB 硬限制");
-        const type = mediaType(target, params.type ? String(params.type) : undefined);
+        const type = detectMediaType(target, params.type ? String(params.type) : undefined);
         await send(msg, target, type);
         return { content: [{ type: "text", text: `已发送${type === 1 ? "图片" : type === 2 ? "视频" : "语音"}：${basename(target)}（${info.size} bytes）` }], details: { path: target, type, size: info.size } };
       },
@@ -93,6 +94,29 @@ export function createQqMediaToolExtension(
         const size = params.width || params.height ? ` #${Math.max(1, Number(params.width) || 0)}px #${Math.max(1, Number(params.height) || 0)}px` : "";
         const markdown = `![${alt}${size}](${url})`;
         return { content: [{ type: "text", text: markdown }], details: { path: target, url, markdown } };
+      },
+    });
+
+    pi.registerTool({
+      name: "qq_send_url_media",
+      label: "发送 URL 图片、视频或语音",
+      description: "把公网 HTTPS 图片、MP4 视频或语音 URL 上传到 QQ 并发送到当前会话。适合直接分享网络图片或媒体。",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "公网 HTTPS 媒体 URL" },
+          type: { type: "string", enum: ["image", "video", "voice"], description: "媒体类型" },
+        },
+        required: ["url", "type"],
+        additionalProperties: false,
+      },
+      async execute(_id, params: any) {
+        if (!sendUrl) throw new Error("QQ URL 媒体发送未配置");
+        const url = String(params.url || "").trim();
+        if (!url) throw new Error("请提供媒体 URL");
+        const type = detectMediaType(new URL(url).pathname, String(params.type || ""));
+        await sendUrl(msg, url, type);
+        return { content: [{ type: "text", text: `已发送 URL ${type === 1 ? "图片" : type === 2 ? "视频" : "语音"}。` }], details: { url, type } };
       },
     });
 

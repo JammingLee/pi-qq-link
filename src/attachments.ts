@@ -65,9 +65,10 @@ function cleanOcrText(text: string): string {
     .trim();
 }
 
-async function ocrImage(file: string): Promise<string> {
+export async function ocrImage(file: string): Promise<string> {
   const tessdata = tessdataDir();
-  const tsv = await runLong(tesseractBin(), [file, "stdout", "--tessdata-dir", tessdata, "-l", "chi_sim+eng", "--psm", "6", "tsv"]);
+  let tsv = "";
+  try { tsv = await runLong(tesseractBin(), [file, "stdout", "--tessdata-dir", tessdata, "-l", "chi_sim+eng", "--psm", "6", "tsv"]); } catch {}
   const lines = new Map<string, { top: number; left: number; words: Array<{ left: number; text: string }> }>();
   for (const row of tsv.split("\n").slice(1)) {
     const cells = row.split("\t");
@@ -79,7 +80,10 @@ async function ocrImage(file: string): Promise<string> {
   }
   const ordered = [...lines.values()].sort((a, b) => a.top - b.top || a.left - b.left);
   const minLeft = Math.min(...ordered.map((line) => line.left), 0);
-  return cleanOcrText(ordered.map((line) => `${line.left > minLeft + 40 ? "  " : ""}${line.words.sort((a, b) => a.left - b.left).map((word) => word.text).join(" ")}`).join("\n"));
+  const parsed = cleanOcrText(ordered.map((line) => `${line.left > minLeft + 40 ? "  " : ""}${line.words.sort((a, b) => a.left - b.left).map((word) => word.text).join(" ")}`).join("\n"));
+  if (parsed) return parsed;
+  const plain = await runLong(tesseractBin(), [file, "stdout", "--tessdata-dir", tessdata, "-l", "chi_sim+eng", "--psm", "6"]);
+  return cleanOcrText(plain);
 }
 
 async function ocrPdf(file: string, dir: string): Promise<string> {
@@ -93,6 +97,15 @@ async function ocrPdf(file: string, dir: string): Promise<string> {
   const output: string[] = [];
   for (const page of pages) { const text = await ocrImage(page); if (text) output.push(text); }
   return output.join("\n\n");
+}
+
+async function pdfPageImages(file: string, dir: string, maxPages = 4): Promise<PromptImage[]> {
+  await runLong(pdftoppmBin(), ["-f", "1", "-l", String(maxPages), "-r", "110", "-png", file, join(dir, "vision")]);
+  const names = readdirSync(dir)
+    .filter((name) => /^vision-\d+\.png$/.test(name))
+    .sort((a, b) => Number(a.match(/\d+/)?.[0] || 0) - Number(b.match(/\d+/)?.[0] || 0))
+    .slice(0, maxPages);
+  return names.map((name) => ({ type: "image" as const, data: readFileSync(join(dir, name)).toString("base64"), mimeType: "image/png" }));
 }
 
 function mediaKind(ext: string, contentType: string): "audio" | "video" | undefined {
@@ -228,10 +241,14 @@ export async function prepareAttachments(attachments: QqAttachment[], download: 
   for (const [index, attachment] of attachments.entries()) {
     const name = attachment.filename.replace(/[\r\n]/g, " ").slice(0, 120);
     const size = attachment.size ? `，${attachment.size} bytes` : "";
+    if (attachment.asrReferText?.trim()) {
+      sections.push(`[附件 ${index + 1}: ${name}${size}；语音 ASR 参考结果]\n<attachment_text>\n${attachment.asrReferText.trim()}\n</attachment_text>`);
+      continue;
+    }
     let signature = "";
     try {
       attachmentDirectory();
-      const { data, contentType } = await download(attachment.url);
+      const { data, contentType } = await download(attachment.voiceWavUrl || attachment.url);
       signature = data.subarray(0, 32).toString("hex");
       const ext = extension(attachment.filename, attachment.contentType);
       const mimeType = imageMime(ext, contentType || attachment.contentType, data);
@@ -255,6 +272,32 @@ export async function prepareAttachments(attachments: QqAttachment[], download: 
         if (images.length + result.images.length > MAX_IMAGES_PER_MESSAGE) throw new Error(`单条消息最多支持 ${MAX_IMAGES_PER_MESSAGE} 张图片`);
         images.push(...result.images);
         sections.push(`[附件 ${index + 1}: ${name}${size}；${kind === "video" ? "视频" : "语音"}转写]\n<attachment_text>\n${result.text}\n</attachment_text>${result.images.length ? `\n已附带 ${result.images.length} 帧视频画面。` : ""}`);
+        continue;
+      }
+      const isPdf = ext === "pdf" || data.subarray(0, 5).toString("ascii") === "%PDF-" || (contentType || attachment.contentType).includes("pdf");
+      if (isPdf) {
+        const dir = mkdtempSync(join(CONFIG_DIR, "files", "pdf-"));
+        const file = join(dir, "input.pdf");
+        try {
+          writeFileSync(file, data, { mode: 0o600 });
+          let text = "";
+          try { text = await run(pdftotextBin(), ["-enc", "UTF-8", file, "-"]); } catch {}
+          text = text.replace(/\u0000/g, "").trim();
+          if (!text) {
+            const pageImages = await pdfPageImages(file, dir).catch(() => []);
+            const available = Math.max(0, MAX_IMAGES_PER_MESSAGE - images.length);
+            const selected = pageImages.slice(0, available);
+            if (selected.length) {
+              images.push(...selected);
+              sections.push(`[附件 ${index + 1}: ${name}${size}；PDF 页面视觉输入]\n已附带 ${selected.length} 页扫描件画面，请直接识别图片中的文字和表格。`);
+              continue;
+            }
+            try { text = (await ocrPdf(file, dir)).replace(/\u0000/g, "").trim(); } catch {}
+          }
+          if (!text) { sections.push(`[附件 ${index + 1}: ${name}${size}]\n未提取到文本内容。`); continue; }
+          const truncated = text.length > MAX_ATTACHMENT_TEXT;
+          sections.push(`[附件 ${index + 1}: ${name}${size}；解析器=pdf${truncated ? "；已截断" : ""}]\n<attachment_text>\n${text.slice(0, MAX_ATTACHMENT_TEXT)}\n</attachment_text>`);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
         continue;
       }
       const result = await extractAttachmentTextFromData(attachment, data, contentType);

@@ -23,6 +23,15 @@
   "quoteReplies": false,
   "verifyMarkdownImages": true,
   "allowMentionAll": false,
+  "groupReplyMode": "mention",
+  "groupContextEnabled": false,
+  "groupContextLimit": 30,
+  "groupMemberEvents": false,
+  "groupAdminTools": false,
+  "groupPassiveReplyLimit": 5,
+  "groupAttachmentCacheEnabled": true,
+  "groupAttachmentCacheTtlSec": 86400,
+  "groupAttachmentCacheMaxMb": 512,
   "scenes": {
     "c2c": {
       "streamReplies": false,
