@@ -56,6 +56,13 @@ jobs:
           test "$VERSION" = "$PACKAGE_VERSION"
       - name: Generate release notes
         run: node scripts/release-notes.mjs > release-notes.md
+      - name: Configure npm token when provided
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$NPM_CONFIG_USERCONFIG"
+          fi
       - name: Publish npm package
         run: npm publish --provenance --access public
       - name: Create GitHub Release
